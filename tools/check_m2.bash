@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -eo pipefail
 cd -- "$(dirname -- "$0")/.."
+if [ ! -d "$HOME/work/environments/mtc_humble" ]; then
+  echo "M2 检查需要在 Ubuntu 开发机运行（ssh Ubuntu；隔离环境 ~/work/environments/mtc_humble）。" >&2
+  echo "机械臂工控机只同步源码，不加载 MTC 环境，也不生成 M2 结果。" >&2
+  exit 1
+fi
 exec unshare --user --map-root-user --net --ipc --mount --propagation private bash -e <<'ISOLATED'
 E="$HOME/work/environments/mtc_humble"
 mount -t overlay overlay -o "lowerdir=$E/ros/opt/ros/humble:/opt/ros/humble" /opt/ros/humble

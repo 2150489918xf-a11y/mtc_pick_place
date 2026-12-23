@@ -5,6 +5,11 @@ if [ $# -ne 1 ]; then
   echo "usage: tools/preview_m2.bash <preview_direct.json or preview_legacy_*.json>" >&2
   exit 2
 fi
+if [ ! -d "$HOME/work/environments/mtc_humble" ]; then
+  echo "M2 预览需要在 Ubuntu 开发机运行（ssh Ubuntu；隔离环境 ~/work/environments/mtc_humble）。" >&2
+  echo "结果目录也在 Ubuntu 开发机的 ~/work/results/mtc_pick_place/ 下。" >&2
+  exit 1
+fi
 PLAN="$1"
 case "$PLAN" in
   /*) ;;
