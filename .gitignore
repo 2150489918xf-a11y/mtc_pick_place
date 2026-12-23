@@ -1,0 +1,14 @@
+/build/
+/install/
+/log/
+/.venv/
+__pycache__/
+*.py[cod]
+.env
+/results/
+/datasets/
+/weights/
+*.bag
+*.mcap
+*.db3
+*.pt
