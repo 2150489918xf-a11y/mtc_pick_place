@@ -1,7 +1,7 @@
 # 参考平台及独立 M0-M4 验证。未在开发机部署完整平台。
 platform:
   repository: https://github.com/2150489918xf-a11y/cobot_magic.git
-  commit: '85b368ce0d1e93735ff77add2005427a2afecc26'
+  commit: '6c97b74a8bbdaac2c381283b222bbb912ec19a6d'
   os: 'Ubuntu 22.04'
   ros: humble
   packages: [agx_arm_description, agx_arm_moveit, cobot_magic_description, cobot_magic_moveit_config, cobot_magic_mtc]

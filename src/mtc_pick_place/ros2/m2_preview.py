@@ -45,20 +45,23 @@ def validate_timing(result):
     presented as a timed plan. Only the platform's documented M4 algorithm is
     accepted by this preview.
     """
+    top = {'timing_version', 'geometry_version', 'timing_algorithm', 'timing_limits',
+           'timing_limits_source', 'minimum_step_ns', 'minimum_step_source', 'total_duration_ns'}
+    fields = {'time_from_start_ns', 'duration_ns', 'velocity_scale', 'acceleration_scale',
+              'velocity_scale_source', 'acceleration_scale_source'}
+    segments = result.get('segments') or []
+    has_time = bool(top.intersection(result) or any(fields.intersection(s) for s in segments))
     if result.get('status') != 'planned':
-        if any(key in result for key in ('timing_version', 'total_duration_ns', 'geometry_version')):
+        if has_time:
             raise ValueError('timing_on_non_planned_result')
         return False
-    segments = result.get('segments')
     if not isinstance(segments, list) or not segments:
         raise ValueError('missing_segments')
-    fields = ('time_from_start_ns', 'duration_ns', 'velocity_scale', 'acceleration_scale')
-    flags = [all(key in segment for key in fields) for segment in segments]
-    if not any(flags):
-        if any(key in result for key in ('timing_version', 'total_duration_ns', 'geometry_version')):
-            raise ValueError('partial_timing_metadata')
+    if not has_time:
         return False
-    if not all(flags):
+    if not top.issubset(result):
+        raise ValueError('partial_timing_metadata')
+    if not all(fields.issubset(segment) for segment in segments):
         raise ValueError('partial_timing_segments')
     if result.get('timing_algorithm') != 'quintic_zero_end_v1':
         raise ValueError('unknown_timing_algorithm')
@@ -112,26 +115,24 @@ def validate_ticket(document):
     request = document.get('request') or {}
     result = document.get('result') or {}
     request_ticket, result_ticket = request.get('ticket'), result.get('ticket')
-    timed = any('time_from_start_ns' in segment for segment in result.get('segments', [])) \
-        or 'timing_version' in result
-    if timed:
-        if (not isinstance(request_ticket, dict) or not isinstance(result_ticket, dict)
-                or not isinstance(request_ticket.get('attempt_id'), str) or not request_ticket['attempt_id']):
-            raise ValueError('missing_ticket')
+    timed = validate_timing(result)
     if request_ticket is not None or result_ticket is not None:
         if not isinstance(request_ticket, dict) or not isinstance(result_ticket, dict) or request_ticket != result_ticket:
             raise ValueError('ticket_mismatch')
     if result.get('status') == 'planned':
-        request_has_timing = isinstance(request.get('timing'), dict)
+        request_has_timing = 'timing' in request
         if request_has_timing != timed:
             raise ValueError('timing_request_mismatch')
+    if timed:
+        from mtc_common import verify_timed
+        verify_timed(request, result)
+    return timed
 
 
 def read_plan_file(path):
     with open(path, encoding='utf-8') as stream:
         document = json.load(stream)
-    validate_ticket(document)
-    return document, validate_timing(document['result'])
+    return document, validate_ticket(document)
 
 
 def quat_from_matrix(rotation):
@@ -503,7 +504,7 @@ class Preview(Node):
             command = json.loads(message.data)
             action = command.get('action')
             requested_plan = command.get('plan_id')
-            if requested_plan is not None and requested_plan != self.plan_id:
+            if not requested_plan or requested_plan != self.plan_id:
                 return  # late command for a previous plan
             if action == 'load_plan':
                 path = command.get('plan_file')

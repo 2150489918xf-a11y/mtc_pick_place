@@ -19,6 +19,7 @@ from m4_common import model, timed
 from m4_sim import (REFERENCE, STAGES, Simulation, TimedGate, pick_cycle, prepare, verify_reference)
 from mtc_common import with_ticket
 from plan_gate import StalePlan
+from platform_planner import retime
 
 
 def stopped(sim, action, prefix):
@@ -51,7 +52,9 @@ def main():
                        expected_geometry_version=direct_result['geometry_version'])
 
     def simulation(plan_id=None):
-        return Simulation(prepared, plan_id=plan_id, gate=direct_gate,
+        active = TimedGate()
+        active.issue(direct_request)
+        return Simulation(prepared, plan_id=plan_id, gate=active,
                           expected_timing_version=direct_result['timing_version'],
                           expected_geometry_version=direct_result['geometry_version'])
 
@@ -93,7 +96,7 @@ def main():
         check(close_target + prepared.settings.gripper_tolerance_m < sim.close_contact_width <
               close_stage.start[6], 'close contact width is not consistent with the target')
         check(len(sim.timeline) == len(STAGES) and
-              all(entry['name'] == STAGES[index] and
+              all(entry['name'] == STAGES[index] and entry['samples'] >= 4 and
                   entry['end_ns'] - entry['start_ns'] ==
                       prepared.result['segments'][index]['duration_ns']
                   for index, entry in enumerate(sim.timeline)),
@@ -133,7 +136,7 @@ def main():
         sim.run_until('transfer')
         sim.start_current()
         sim.accept_current()
-        q = sim._start_q(sim.session.steps[sim.session.index])
+        q = sim.advance_to_fraction(.25)
         summary['faults']['payload_lost'] = stopped(sim, lambda: sim.tick(q, 0.0), 'payload_lost')
         print('payload lost rejected', summary['faults']['payload_lost'], flush=True)
 
@@ -174,7 +177,7 @@ def main():
             sim.run_until('transfer')
             sim.start_current()
             sim.accept_current()
-            q = sim._start_q(sim.session.steps[sim.session.index])
+            q = sim.advance_to_fraction(.5)
             summary['faults'][label] = stopped(sim, lambda: sim.tick(q, .55, **kwargs), prefix)
             print(label, 'rejected', summary['faults'][label], flush=True)
 
@@ -191,10 +194,12 @@ def main():
         sim.run_until('transfer')
         sim.start_current()
         handle = sim.accept_current()
+        sim.advance_to_fraction(.75)
         before = sim.sends
         sim.stop('operator_cancel')
         check(sim.session.state == 'stopped' and not sim.session.stop_finished(), 'cancel stop state mismatch')
         check(handle.cancel is not None, 'cancel was not requested from the accepted goal')
+        check(sim.gate.current() is None, 'cancelled ticket is still active')
         handle.result.set_result(SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED,
                                                  result=SimpleNamespace(error_code=0)))
         now = sim.clock.now_ns
@@ -244,19 +249,36 @@ def main():
     summary['gate_rejects'] = rejects
     print('ticket/time-version/no-time gate rejects PASS', rejects, flush=True)
 
-    def rejected_before_send(bad_result, expected):
-        sim = Simulation(replace(prepared, result=bad_result), gate=direct_gate,
-                         expected_timing_version=direct_result['timing_version'],
-                         expected_geometry_version=direct_result['geometry_version'])
+    def rejected_before_send(bad_result, expected, **overrides):
+        options = dict(gate=direct_gate, expected_timing_version=direct_result['timing_version'],
+                       expected_geometry_version=direct_result['geometry_version'])
+        request = overrides.pop('request', direct_request)
+        options.update(overrides)
+        sim = Simulation(replace(prepared, result=bad_result, request=request), **options)
         try:
             with sim:
                 raise RuntimeError('invalid plan entered simulation')
         except StalePlan as error:
-            check(str(error) == expected, f'before-send reason changed: {error}')
+            check(str(error).startswith(expected), f'before-send reason changed: {error}')
         check(sim.sends == 0, 'invalid plan sent a goal before rejection')
         return expected
 
+    scaled = deepcopy(direct_result)
+    scaled['segments'][5]['velocity_scale'] = 2.
+    swapped = deepcopy(direct_result)
+    retimed = json.loads((case / 'result_direct_retimed.json').read_text())
+    swapped['segments'][5] = retimed['segments'][5]
+    swapped['total_duration_ns'] = retimed['total_duration_ns']
     before_send = {
+        'no_gate': rejected_before_send(direct_result, 'active_gate_required', gate=None),
+        'no_expected_time': rejected_before_send(direct_result, 'expected_versions_required',
+                                                 expected_timing_version=None),
+        'no_expected_geometry': rejected_before_send(direct_result, 'expected_versions_required',
+                                                     expected_geometry_version=None),
+        'issued_request_changed': rejected_before_send(direct_result, 'issued_request_changed',
+                                                       request=dict(direct_request, request_id='other')),
+        'scale': rejected_before_send(scaled, 'invalid_timing_scale'),
+        'swapped': rejected_before_send(swapped, 'timing_content_mismatch'),
         'wrong_ticket': rejected_before_send(
             dict(deepcopy(direct_result), ticket=dict(direct_result['ticket'], attempt_id='other')),
             'ticket_changed'),
@@ -271,6 +293,34 @@ def main():
     }
     summary['rejected_before_send'] = before_send
     print('invalid plans rejected before sending (0 goals) PASS', before_send, flush=True)
+
+    for count in (0, 1):
+        active = TimedGate()
+        active.issue(direct_request)
+        with Simulation(prepared, gate=active, expected_timing_version=direct_result['timing_version'],
+                        expected_geometry_version=direct_result['geometry_version']) as sim:
+            if count:
+                sim.run_one()
+            active.revoke('cancelled')
+            summary['faults'][f'revoke_after_{count}'] = stopped(sim, sim.start_current, 'cancelled')
+            check(sim.sends == count, 'another goal was sent after revocation')
+
+    with simulation() as sim:
+        sim.run_until('transfer')
+        sim.start_current()
+        handle = sim.accept_current()
+        q = sim.advance_to_fraction(.5)
+        sim.gate.revoke('cancelled')
+        summary['faults']['revoke_during_transfer'] = stopped(sim, lambda: sim.tick(q, .55), 'cancelled')
+        check(handle.cancel is not None and sim.sends == 6, 'revoked in-flight goal was not cancelled')
+
+    with simulation() as sim:
+        stage = deepcopy(sim.session.steps[0])
+        sim.session.steps[0] = stage
+        stage.goal.trajectory.points[-1].time_from_start.sec += 1
+        summary['faults']['changed_goal'] = stopped(sim, sim.start_current, 'prepared_stage_changed')
+        check(sim.sends == 0, 'modified goal sent')
+    print('revocation and prepared goal mutation checks PASS', flush=True)
 
     tampered_request = deepcopy(direct_request)
     tampered_request['request_id'] = 'forged-without-ticket'
@@ -313,12 +363,15 @@ def main():
         rejects['old_ticket_after_cancel'] = str(error)
     else:
         raise RuntimeError('old ticket was accepted after cancel/retry')
-    retry_result = deepcopy(direct_result)
-    retry_result['ticket'] = retry_request['ticket']
+    with (case / 'retry.log').open('w') as log:
+        job, retry_result = retime(direct_result, retry_request['timing'], retry_request['ticket'], log)
+    check(job.returncode == 0, 'same-scene retry retime failed')
     gate.accept(retry_result, expected_timing_version=direct_result['timing_version'],
                 expected_geometry_version=direct_result['geometry_version'])
     retry_doc = {'request': retry_request, 'result': retry_result}
-    with Simulation(prepare(retry_doc, files), plan_id='retry') as sim:
+    with Simulation(prepare(retry_doc, files), plan_id='retry', gate=gate,
+                    expected_timing_version=direct_result['timing_version'],
+                    expected_geometry_version=direct_result['geometry_version']) as sim:
         sim.start_current()
         check(sim.session.state == 'running' and sim.sends == 1, 'new ticket/new session could not start')
     summary['retry'] = {'attempt_changed': retry_request['ticket']['attempt_id'] != direct_request['ticket']['attempt_id'],

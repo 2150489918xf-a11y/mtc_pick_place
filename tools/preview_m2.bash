@@ -34,6 +34,10 @@ unset WAYLAND_DISPLAY ROS_DISCOVERY_SERVER CYCLONEDDS_URI FASTRTPS_DEFAULT_PROFI
 export ROS_DOMAIN_ID=96 ROS_LOCALHOST_ONLY=1 ROS_LOG_DIR=/dev/shm/log PYTHONDONTWRITEBYTECODE=1
 source /opt/ros/humble/setup.bash
 source "$E/model/install/local_setup.bash"
+platform_setup="${COBOT_MAGIC_MTC_SETUP:-$HOME/work/worktrees/cobot-magic-mtc-m4/install/local_setup.bash}"
+if [ -f "$platform_setup" ]; then
+  source "$platform_setup"
+fi
 cd "$HOME/work/projects/mtc_pick_place"
 colcon build --base-paths src --packages-select mtc_pick_place --cmake-args -DCMAKE_BUILD_TYPE=Release -DMTC_BUILD_CUSTOM_TASK=OFF
 source install/local_setup.bash

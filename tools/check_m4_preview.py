@@ -145,6 +145,7 @@ def switch_and_late(executable, first_plan, second_plan, case):
                     10, process, log_path):
             raise RuntimeError('old plan markers were not cleared on plan switch')
         baseline = node.joint_messages
+        send(node, {'action': 'play_all'})
         send(node, {'action': 'play_all', 'plan_id': old_id})
         wait(node, lambda: False, 0.3, process, log_path)
         if node.status.get('state') == 'playing' or node.joint_messages != baseline:
@@ -183,13 +184,23 @@ def untimed_historical(executable, plan_path, case):
 
 def reject_bad_timing(executable, source, case):
     for label, mutate, reason in [
+        ('partial_legacy', lambda result: result['segments'][0].update(duration_ns=5000),
+         'partial_timing_metadata'),
+        ('partial_timed', lambda result: result['segments'][0].pop('velocity_scale_source'),
+         'partial_timing_segments'),
+        ('scene', lambda request: request.update(request_id='changed'), 'scene_digest_mismatch'),
+        ('version', lambda result: result.update(timing_version='old'), 'timing_version_mismatch'),
+        ('limit', lambda result: result['timing_limits']['joint2'].update(velocity=50),
+         'timing_limit_mismatch:joint2'),
         ('sequence', lambda result: result['segments'][0]['time_from_start_ns'].__setitem__(1, 0),
          'invalid_timing_sequence'),
         ('derivative', lambda result: result['segments'][0].__setitem__('velocity_scale', .001),
          'timing_velocity_bound'),
     ]:
         document = json.loads(source.read_text())
-        mutate(document['result'])
+        if label == 'partial_legacy':
+            document = json.loads((case / 'preview_direct_untimed.json').read_text())
+        mutate(document['request'] if label == 'scene' else document['result'])
         path = case / f'preview_bad_{label}.json'
         path.write_text(json.dumps(document))
         log_path = case / f'bad_{label}.preview.log'
@@ -206,7 +217,7 @@ def reject_bad_timing(executable, source, case):
         text = log_path.read_text(encoding='utf-8', errors='replace')
         if code == 0 or reason not in text:
             raise RuntimeError(f'malformed timing {label} was not rejected with {reason}')
-    print('malformed timing sequence and derivative rejected', flush=True)
+    print('partial timing, scene, version, limits, sequence and derivative rejected', flush=True)
 
 
 def main():

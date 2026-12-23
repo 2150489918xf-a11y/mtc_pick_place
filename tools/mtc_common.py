@@ -78,3 +78,30 @@ def with_ticket(generic, plan_id, revision='', source_stamp_ns=0, lock_stamp_ns=
     ticket['scene_sha256'] = digest({k: v for k, v in generic.items() if k != 'ticket'})
     generic['ticket'] = ticket
     return generic
+
+
+def verify_timed(request, result):
+    """Check the issued scene and independently recompute the platform timing."""
+    import subprocess
+    from ament_index_python.packages import get_package_prefix, PackageNotFoundError
+
+    ticket = request.get('ticket')
+    if not isinstance(ticket, dict) or not isinstance(ticket.get('attempt_id'), str) or not ticket['attempt_id']:
+        raise ValueError('missing_ticket')
+    if canonical(ticket) != canonical(result.get('ticket')):
+        raise ValueError('ticket_mismatch')
+    if digest({k: v for k, v in request.items() if k != 'ticket'}) != ticket.get('scene_sha256'):
+        raise ValueError('scene_digest_mismatch')
+    if request.get('template') != result.get('template') or not isinstance(request.get('timing'), dict):
+        raise ValueError('timing_request_mismatch')
+    try:
+        executable = Path(get_package_prefix('cobot_magic_mtc')) / 'lib/cobot_magic_mtc/cobot_magic_mtc_retime'
+        job = subprocess.run([str(executable), '--verify'], timeout=10, capture_output=True, text=True,
+                             input=canonical({'result': result, 'timing': request['timing']}))
+        receipt = json.loads(job.stdout)
+    except (OSError, subprocess.TimeoutExpired, PackageNotFoundError, json.JSONDecodeError) as error:
+        raise ValueError('timing_verifier_unavailable') from error
+    if (not isinstance(receipt, dict) or job.returncode or receipt.get('status') != 'verified'
+            or receipt.get('executable') is not False):
+        raise ValueError((receipt.get('reason') if isinstance(receipt, dict) else None)
+                         or 'timing_verification_failed')

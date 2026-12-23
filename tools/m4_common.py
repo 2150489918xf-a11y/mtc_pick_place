@@ -63,6 +63,11 @@ def check_timing(result):
     for segment in result['segments']:
         times = segment.get('time_from_start_ns', [])
         duration = segment.get('duration_ns')
+        check(all(type(x) is int for x in times) and type(duration) is int, 'invalid_timing_sequence')
+        for key in ('velocity_scale', 'acceleration_scale'):
+            value = segment.get(key)
+            check(type(value) in (int, float) and math.isfinite(value) and 0 < value <= 1,
+                  'invalid_timing_scale')
         check(len(times) == len(segment['path']) and len(times) >= 2, 'time/path length mismatch')
         check(times[0] == 0 and all(a < b for a, b in zip(times, times[1:])), 'time not increasing')
         check(times[-1] == duration and duration > 0, 'segment duration mismatch')

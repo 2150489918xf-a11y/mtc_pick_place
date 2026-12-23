@@ -38,6 +38,7 @@ pluginlib_export_plugin_description_file(rviz_common preview_plugin.xml)
 
 install(TARGETS m0_plan DESTINATION lib/${PROJECT_NAME})
 install(TARGETS mtc_preview_panel LIBRARY DESTINATION lib)
+install(FILES ../../tools/mtc_common.py DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS ros2/m2_preview.py DESTINATION lib/${PROJECT_NAME} RENAME m2_preview)
 install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 ament_package()

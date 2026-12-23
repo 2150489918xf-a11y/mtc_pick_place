@@ -69,7 +69,7 @@ class Collector(Node):
 
     def send(self, command):
         message = String()
-        message.data = json.dumps(command)
+        message.data = json.dumps({'plan_id': self.tree['plan_id'], **command})
         self.command_pub.publish(message)
 
     def flatten(self):
