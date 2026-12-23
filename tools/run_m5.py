@@ -80,8 +80,6 @@ def compare(case, name, request, files, solver, initial_hand):
 def main(case):
     isolated()
     lock = verify_reference()
-    if 'FIELD_REV' in os.environ:
-        check(os.environ['FIELD_REV'] == lock['reference_project']['commit'], 'field_revision_mismatch')
     solver = Path(os.environ['SOLVER'])
     source = Path(os.environ['SOLVER_SOURCE'])
     check(sha256(source.read_bytes()).hexdigest() == lock['comparison']['source_sha256'],

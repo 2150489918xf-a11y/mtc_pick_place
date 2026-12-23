@@ -18,6 +18,7 @@ fi
 cd -- "$(dirname -- "$0")/.."
 export ROOT="$PWD"
 if [[ $pc == no ]]; then
+  unset FIELD_REV
   export E="$HOME/work/environments/mtc_humble"
   export PLATFORM="$HOME/work/worktrees/cobot-magic-mtc-m4"
   export MODEL="$E/model/install"

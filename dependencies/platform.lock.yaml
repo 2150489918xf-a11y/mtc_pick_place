@@ -73,6 +73,13 @@ simulation_reference:
     pick_cycle.py: 70fdf6487dd0195bc216e1d3656ad07ac0843437a8fa7e1c1652f5e121a10f29
     placement_cycle.py: a923243224d0e6d886aa2b01b0c47800b1dcf5d018d2d1870c4de9f690eb08c3
     placement_plan.py: c53a1755d75f27259c01e5ce048ab55b22b19bfbbbf8a4025ddc5786efeafbdd
+  git_files_sha256:  # f9617bee Git blobs without BOM, LF
+    grasp_execution.py: a7d81c52b106a7ea9be570032d2f7fda0096bf10f540a511a4a81440a58726f7
+    grasp_session.py: f7c7ae059e803c044ed3471b4c88fa026169db33b01eedd12c9b98b27e882081
+    object_model.py: 30ef7f4b4f65572d874ceff693993ffc43332588b0e9b8d531c71a7a623d595e
+    pick_cycle.py: d963fc9dafdad7ad9074f10daf62007e6010b21fcf36b82ee61e93c4239b3655
+    placement_cycle.py: 8b97445929d9f5da1901a359dae48feb261c049c0dd8f4b73120ddb4f1e132fc
+    placement_plan.py: d4e211fc011d96655c5e250069e6b97ee1dfa27f8d1ca7c2b8ef95ed1c8482cd
 comparison:
   source: src/yolo_grasp_scene/src/check_scene.cpp
   source_sha256: 56e709451c08a901889b0ee455633bc918ca0025f1fc8351d2ca32a1bdcff0fa

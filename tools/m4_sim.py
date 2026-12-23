@@ -50,7 +50,10 @@ def verify_reference(lock_path=None):
     actual = subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True).strip()
     if expected_platform != actual or os.environ.get('PLATFORM_REV', actual) != actual:
         raise RuntimeError('platform_commit_lock_mismatch')
-    expected = reference.get('files_sha256') or {}
+    field = os.environ.get('FIELD_REV')
+    if field is not None and field != reference['commit']:
+        raise RuntimeError('field_revision_mismatch')
+    expected = reference.get('git_files_sha256' if field is not None else 'files_sha256') or {}
     if set(expected) != {'grasp_execution.py', 'grasp_session.py', 'object_model.py', 'pick_cycle.py',
                          'placement_cycle.py', 'placement_plan.py'}:
         raise RuntimeError('reference_digest_manifest_missing')
