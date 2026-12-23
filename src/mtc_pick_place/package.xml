@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>mtc_pick_place</name>
+  <version>0.1.0</version>
+  <description>Isolated MTC planning experiments with the Piper model.</description>
+  <maintainer email="245873356+2150489918xf-a11y@users.noreply.github.com">Fan</maintainer>
+  <license>Proprietary</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>rclcpp</depend>
+  <depend>moveit_core</depend>
+  <depend>moveit_msgs</depend>
+  <depend>moveit_task_constructor_core</depend>
+  <depend>moveit_ros_planning</depend>
+  <depend>geometry_msgs</depend>
+  <depend>geometric_shapes</depend>
+  <depend>nlohmann-json-dev</depend>
+  <exec_depend>moveit_kinematics</exec_depend>
+  <exec_depend>moveit_planners_ompl</exec_depend>
+  <exec_depend>agx_arm_description</exec_depend>
+  <exec_depend>agx_arm_moveit</exec_depend>
+  <exec_depend>xacro</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>
