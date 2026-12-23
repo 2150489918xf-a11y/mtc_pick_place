@@ -2,6 +2,7 @@
 from copy import deepcopy
 from hashlib import sha256
 import json
+from uuid import uuid4
 from pathlib import Path
 
 
@@ -68,6 +69,7 @@ def with_ticket(generic, plan_id, revision='', source_stamp_ns=0, lock_stamp_ns=
     """Attach a ticket whose scene digest covers the geometry, not execution."""
     ticket = {
         'plan_id': plan_id,
+        'attempt_id': uuid4().hex,
         'revision': revision,
         'source_stamp_ns': source_stamp_ns,
         'lock_stamp_ns': lock_stamp_ns,

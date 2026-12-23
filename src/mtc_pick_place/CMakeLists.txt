@@ -16,6 +16,20 @@ target_link_libraries(m0_plan PRIVATE
   moveit_task_constructor_core::moveit_task_constructor_core_stages
   nlohmann_json::nlohmann_json)
 
+# Keep M0 and the offline viewer usable without the optional platform stack.
+option(MTC_BUILD_CUSTOM_TASK "Build the independent M3 planning client" OFF)
+if(MTC_BUILD_CUSTOM_TASK)
+  find_package(cobot_magic_mtc REQUIRED)
+  if(NOT cobot_magic_mtc_LIBRARIES)
+    message(FATAL_ERROR "Rebuild cobot_magic_mtc with COBOT_MAGIC_MTC_REQUIRE_DEPS=ON")
+  endif()
+  add_executable(pick_show src/pick_show.cpp)
+  target_compile_features(pick_show PRIVATE cxx_std_17)
+  target_compile_options(pick_show PRIVATE -Wall -Wextra)
+  ament_target_dependencies(pick_show cobot_magic_mtc)
+  install(TARGETS pick_show DESTINATION lib/${PROJECT_NAME})
+endif()
+
 add_library(mtc_preview_panel SHARED src/preview_panel.cpp)
 target_compile_features(mtc_preview_panel PRIVATE cxx_std_17)
 ament_target_dependencies(mtc_preview_panel rclcpp pluginlib rviz_common std_msgs)

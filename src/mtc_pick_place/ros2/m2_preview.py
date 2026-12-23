@@ -187,14 +187,15 @@ class Preview(Node):
                                        tuple(float(v) for v in box['size']), (1.0, 0.24, 0.22), 0.55))
         target = self.request['target']
         scale, kind = self.target_scale()
-        position, quaternion = matrix_pose(self.request['placement']['object'])
-        markers.append(self.marker('destination', 20, kind, position, quaternion, scale,
-                                   (0.15, 0.85, 1.0), 0.35))
-        top = float(target['height']) / 2.0 + 0.035
-        markers.append(self.marker('destination', 21, Marker.TEXT_VIEW_FACING,
-                                   [position[0], position[1], position[2] + top],
-                                   [0.0, 0.0, 0.0, 1.0], (0.02, 0.02, 0.02), (0.15, 0.85, 1.0), 1.0,
-                                   text='B'))
+        if 'placement' in self.request:
+            position, quaternion = matrix_pose(self.request['placement']['object'])
+            markers.append(self.marker('destination', 20, kind, position, quaternion, scale,
+                                       (0.15, 0.85, 1.0), 0.35))
+            top = float(scale[2]) / 2.0 + 0.035
+            markers.append(self.marker('destination', 21, Marker.TEXT_VIEW_FACING,
+                                       [position[0], position[1], position[2] + top],
+                                       [0.0, 0.0, 0.0, 1.0], (0.02, 0.02, 0.02), (0.15, 0.85, 1.0), 1.0,
+                                       text='B'))
         if self.result.get('status') == 'planned':
             for index, segment in enumerate(self.segments):
                 hands = segment.get('hands') or []
@@ -281,7 +282,7 @@ class Preview(Node):
             return 'not_reached'
 
         def stage_status(name):
-            statuses = [leaf_status(leaf) for leaf in BUSINESS_TO_LEAVES.get(name, ())]
+            statuses = [leaf_status(leaf) for leaf in BUSINESS_TO_LEAVES.get(name, (name,))]
             if 'failed' in statuses:
                 return 'failed'
             if statuses and all(status == 'planned' for status in statuses):
@@ -291,12 +292,18 @@ class Preview(Node):
             return 'not_reached'
 
         groups = []
-        for group, names in GROUPS:
+        # Preserve old recordings whose results predate stage metadata.
+        layout = {}
+        for stage in self.result.get('stages', []):
+            layout.setdefault(stage['group'], []).append((stage['name'], stage['kind']))
+        if not layout:
+            layout = {group: [(name, 'motion' if name in MOTION else 'scene') for name in names]
+                      for group, names in GROUPS}
+        for group, names in layout.items():
             children = []
-            for name in names:
+            for name, kind in names:
                 segment = self.stage_index.get(name)
                 samples = len(segment['path']) if segment else 0
-                kind = 'motion' if name in MOTION else 'scene'
                 children.append({'name': name, 'kind': kind, 'status': stage_status(name), 'samples': samples})
             if any(child['status'] == 'failed' for child in children):
                 status = 'failed'
@@ -306,7 +313,7 @@ class Preview(Node):
                 status = 'not_reached'
             groups.append({'name': group, 'kind': 'container', 'status': status, 'children': children})
         return {
-            'task': 'pick_place', 'schema': self.result.get('schema', ''),
+            'task': self.result.get('template', 'pick_place'), 'schema': self.result.get('schema', ''),
             'status': self.result.get('status', 'error'),
             'failed_stage': self.result.get('failed_stage_business', self.result.get('failed_stage', '')),
             'reason': self.result.get('reason', ''), 'executable': False, 'stages': groups,

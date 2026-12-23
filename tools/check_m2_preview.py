@@ -95,8 +95,8 @@ def stop_preview(process, log):
     log.close()
 
 
-def check_planned(executable, plan, case):
-    process, log, log_path = start_preview(executable, plan, case, 'direct')
+def check_planned(executable, plan, case, custom=False):
+    process, log, log_path = start_preview(executable, plan, case, 'show' if custom else 'direct')
     node = Collector()
     try:
         if not wait(node, lambda: node.tree is not None, 25, process, log_path):
@@ -113,9 +113,12 @@ def check_planned(executable, plan, case):
                     motion.append(child['name'])
                     if child['status'] != 'planned' or child['samples'] < 2:
                         raise RuntimeError(f'bad stage in tree: {child}')
-        if motion != ['preopen', 'pregrasp', 'approach', 'close', 'lift', 'transfer', 'lower', 'release', 'retreat']:
+        expected = (['preopen', 'observe', 'pregrasp', 'approach', 'close', 'lift', 'inspect', 'show']
+                    if custom else ['preopen', 'pregrasp', 'approach', 'close', 'lift',
+                                    'transfer', 'lower', 'release', 'retreat'])
+        if motion != expected:
             raise RuntimeError('preview tree motion order mismatch')
-        if not wait(node, lambda: all(('path', 100 + i) in node.markers for i in range(9)), 10,
+        if not wait(node, lambda: all(('path', 100 + i) in node.markers for i in range(len(expected))), 10,
                     process, log_path):
             raise RuntimeError('timeout waiting for stage path markers')
         if not wait(node, lambda: ('target', 30) in node.markers and len(node.target_poses) > 0, 10,
@@ -134,6 +137,13 @@ def check_planned(executable, plan, case):
         if not wait(node, lambda: node.status.get('state') == 'done'
                     and node.status.get('mode') == 'all', 30, process, log_path):
             raise RuntimeError('full playback did not finish')
+        if custom:
+            result = json.loads(plan.read_text())['result']
+            final = result['final_object'][:3]
+            if (tree['task'] != 'pick_show' or ('destination', 20) in node.markers or
+                    not wait(node, lambda: sum((a - b)**2 for a, b in zip(node.target_poses[-1], final)) < 1e-10,
+                             5, process, log_path)):
+                raise RuntimeError('held preview did not finish at the display pose')
         if node.joint_messages < baseline + 50:
             raise RuntimeError('full playback published too few joint states')
         if len(node.joint_names) != 7:
@@ -191,6 +201,8 @@ def main():
     try:
         check_planned(executable, case / 'preview_direct.json', case)
         check_failure(executable, case / 'preview_blocked.json', case)
+        if (case / 'preview_show.json').exists():
+            check_planned(executable, case / 'preview_show.json', case, custom=True)
     finally:
         rclpy.shutdown()
     print('M2 PREVIEW PASS', flush=True)

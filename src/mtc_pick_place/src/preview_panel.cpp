@@ -96,7 +96,7 @@ class PreviewPanel final : public rviz_common::Panel
     const QString plan = data["status"].toString();
     const QString failed = data["failed_stage"].toString();
     const QString reason = data["reason"].toString();
-    QString text = plan == "planned" ? "规划完成，可预览九段轨迹" : "未找到完整方案";
+    QString text = plan == "planned" ? "规划完成，可预览分段轨迹" : "未找到完整方案";
     if (!failed.isEmpty()) text += " · 失败阶段 " + failed;
     state->setText(text);
     detail->setText(reason.isEmpty() ? "规划结果只用于显示，不包含执行许可" : reason);

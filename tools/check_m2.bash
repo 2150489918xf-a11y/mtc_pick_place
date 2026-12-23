@@ -22,7 +22,7 @@ export ROS_DOMAIN_ID=96 ROS_LOCALHOST_ONLY=1 ROS_LOG_DIR=/dev/shm/log PYTHONDONT
 source /opt/ros/humble/setup.bash
 source "$E/model/install/local_setup.bash"
 source "$PLATFORM_SETUP"
-colcon build --base-paths src --packages-select mtc_pick_place --cmake-args -DCMAKE_BUILD_TYPE=Release
+colcon build --base-paths src --packages-select mtc_pick_place --cmake-args -DCMAKE_BUILD_TYPE=Release -DMTC_BUILD_CUSTOM_TASK=OFF
 source install/local_setup.bash
 mkdir -p "$HOME/work/results/mtc_pick_place"
 CASE=$(mktemp -d "$HOME/work/results/mtc_pick_place/m2_XXXXXX")

@@ -15,12 +15,17 @@ class StalePlan(Exception):
 
 class PlanGate:
     def __init__(self):
+        self._issued = set()
         self.ticket = None
         self.reason = ''
 
     def issue(self, ticket):
-        if not isinstance(ticket, dict):
+        if (not isinstance(ticket, dict) or not isinstance(ticket.get('attempt_id'), str)
+                or not ticket['attempt_id']):
             raise ValueError('invalid_ticket')
+        if ticket['attempt_id'] in self._issued:
+            raise ValueError('ticket_reused')
+        self._issued.add(ticket['attempt_id'])
         self.ticket = deepcopy(ticket)
         self.reason = ''
 
@@ -37,10 +42,10 @@ class PlanGate:
             raise StalePlan(self.reason or 'revoked')
         if not isinstance(ticket, dict) or canonical(ticket) != canonical(self.ticket):
             raise StalePlan('ticket_changed')
-        if isinstance(result, dict):
-            embedded = result.get('ticket')
-            if embedded is not None and canonical(embedded) != canonical(self.ticket):
-                raise StalePlan('result_ticket_mismatch')
+        if not isinstance(result, dict) or not isinstance(result.get('ticket'), dict):
+            raise StalePlan('missing_result_ticket')
+        if canonical(result['ticket']) != canonical(self.ticket):
+            raise StalePlan('result_ticket_mismatch')
         return result
 
     def current(self):

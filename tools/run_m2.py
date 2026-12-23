@@ -229,24 +229,43 @@ def stale_gate_check(generic):
     edited = with_ticket(edited, ticket['plan_id'], revision=ticket['revision'],
                          source_stamp_ns=ticket['source_stamp_ns'], lock_stamp_ns=ticket['lock_stamp_ns'])
     new_ticket = edited['ticket']
-    check(new_ticket != ticket, 'B edit did not change the ticket')
+    check(new_ticket['scene_sha256'] != ticket['scene_sha256'], 'B edit did not change the scene digest')
     gate.replace(new_ticket)
-    for name, action, result in [
-        ('B edit late result', lambda: gate.accept(ticket, {'ticket': ticket}), True),
-        ('unlock late result', lambda: (gate.revoke('unlock'), gate.accept(new_ticket))[1], True),
-        ('cancel late result', lambda: (gate.issue(new_ticket), gate.revoke('cancelled'),
-                                        gate.accept(new_ticket))[2], True),
-        ('ticket mismatch', lambda: (gate.issue(new_ticket),
-                                     gate.accept(new_ticket, {'ticket': ticket}))[1], True),
-    ]:
+    def rejected(received, result):
         try:
-            action()
-            raise RuntimeError('stale result was accepted: ' + name)
+            gate.accept(received, result)
         except StalePlan:
-            pass
-    gate.issue(new_ticket)
-    check(gate.accept(new_ticket, {'ticket': new_ticket})['ticket'] == new_ticket, 'current result rejected')
-    print('stale results dropped for B edit, unlock, cancel and ticket mismatch', flush=True)
+            return
+        raise RuntimeError('stale or untagged result accepted')
+
+    rejected(ticket, {'ticket': ticket})
+    rejected(new_ticket, {'ticket': ticket})
+    gate.revoke('unlock')
+    rejected(new_ticket, {'ticket': new_ticket})
+    try:
+        gate.issue(new_ticket)
+        raise RuntimeError('revoked ticket was reissued')
+    except ValueError as exc:
+        check(str(exc) == 'ticket_reused', 'unexpected ticket error')
+
+    def issue_same_scene():
+        current = with_ticket(edited, ticket['plan_id'], revision=ticket['revision'],
+                              source_stamp_ns=ticket['source_stamp_ns'], lock_stamp_ns=ticket['lock_stamp_ns'])
+        gate.issue(current['ticket'])
+        return current['ticket']
+
+    cancelled = issue_same_scene()
+    gate.revoke('cancelled')
+    rejected(cancelled, {'ticket': cancelled})
+    retry = issue_same_scene()
+    check(retry['scene_sha256'] == cancelled['scene_sha256'] and
+          retry['attempt_id'] != cancelled['attempt_id'], 'same scene retry reused ticket')
+    rejected(cancelled, {'ticket': cancelled})
+    rejected(retry, {'ticket': cancelled})
+    for result in ({}, {'ticket': None}, None):
+        rejected(retry, result)
+    check(gate.accept(retry, {'ticket': retry})['ticket'] == retry, 'current result rejected')
+    print('stale results dropped for B edit, unlock, cancel/retry and missing or mismatched ticket', flush=True)
 
 
 def main():
