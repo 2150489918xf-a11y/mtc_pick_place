@@ -1,7 +1,7 @@
 # mtc_pick_place
 
-ROS 2 Humble 的 MTC 几何规划实验包，采用 `ament_cmake`。依赖见 [package.xml](package.xml)，环境及验收入口见 [M0 离线验收](../../docs/development/00_M0离线验收.md)。
+独立项目的 ROS 2 Humble 验证包，采用 `ament_cmake`。M1/M2 的通用规划已移到平台可选包 `cobot_magic_mtc`；本包保留 M0 的三段模型验证、RViz 预览和课题侧适配工具。
 
-`m0_plan` 从标准输入读单个 JSON 对象，字段为 `urdf`、`srdf` 两个 XML 字符串和 `unreachable` 布尔值。固定样例使用 MTC `FixedState`、`MoveTo` 和 `MoveRelative`。扫描标准输出中的 `M0_RESULT ` 前缀获取 JSON。退出码 0 表示三段解通过几何检查，2 表示未找到完整解，1 表示输入或校验异常。仅在离线检查环境使用。
+`m0_plan` 从标准输入读单个 JSON 对象，字段为 `urdf`、`srdf` 和 `unreachable` 布尔值。固定样例使用 MTC `FixedState`、`MoveTo` 和 `MoveRelative`；扫描标准输出中的 `M0_RESULT ` 前缀获取 JSON。退出码 0 表示三段解通过几何检查，2 表示未找到完整解，1 表示输入或校验异常。仅在离线检查环境使用。见 [M0 离线验收](../../docs/development/00_M0离线验收.md)。
 
-[m1_plan](src/m1_plan.cpp) 读取相同的模型 XML，加上 `shape`（`cylinder` 或 `box`）和布尔值 `blocked`。读取标准输出以 `M1_RESULT ` 开头的行。退出码 0 表示完整九段解通过几何校验，2 表示 MTC 无解，1 表示输入或校验异常。见 [M1 离线验收](../../docs/development/01_M1九段离线验收.md)。
+M1/M2 的规范请求由 `tools/direct_pose.py`、`tools/legacy_snapshot.py` 和 `tools/m1_fixture.py` 构造，经 `tools/platform_planner.py` 调用平台 `cobot_magic_mtc_plan`。`m2_preview`、RViz 面板和启动文件只读取规划结果并显示，不连接控制器。检查入口与平台环境要求见 [M1](../../docs/development/01_M1九段离线验收.md)、[M2](../../docs/development/02_M2平台适配与预览验收.md) 和 [M3](../../docs/development/03_M3平台包接入.md)。

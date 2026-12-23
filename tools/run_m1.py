@@ -5,11 +5,12 @@ import math
 import os
 from pathlib import Path
 import socket
-import subprocess
 import tempfile
 
 from ament_index_python.packages import get_package_prefix
 from check_m0 import ROOT, check, model
+from m1_fixture import request as m1_request
+from platform_planner import binary as platform_binary, run as run_plan
 
 
 STAGES = ['preopen', 'pregrasp', 'approach', 'close', 'lift', 'transfer', 'lower', 'release', 'retreat']
@@ -17,7 +18,7 @@ A = (.400, -.120, .105)
 B = (.400, -.220, .105)
 
 
-def verify(result):
+def verify(result, shape):
     segments = result['segments']
     check([s['name'] for s in segments] == STAGES, 'motion order')
     check(result['joint_names'] == [f'joint{n}' for n in range(1, 7)] + ['gripper'], 'joint order')
@@ -51,7 +52,7 @@ def verify(result):
         checked += len(path) - 1
     check(result['checked_states'] >= checked and math.dist(result['placed'][:3], B) <= .0005
           and 0 <= result['landing_error_m'] <= .0005, 'landing')
-    print(result['shape'], '9 stages, attach/detach, checked', result['checked_states'],
+    print(shape, '9 stages, attach/detach, checked', result['checked_states'],
           'landing error mm', round(result['landing_error_m'] * 1000, 6))
 
 
@@ -61,7 +62,7 @@ def main():
           'use bash tools/check_m1.bash')
     prefix = Path(get_package_prefix('mtc_pick_place'))
     check(prefix.resolve() == ROOT / 'install/mtc_pick_place', 'unexpected project prefix')
-    binary = prefix / 'lib/mtc_pick_place/m1_plan'
+    binary = platform_binary()
     files = model()
     folder = Path.home() / 'work/results/mtc_pick_place'
     folder.mkdir(parents=True, exist_ok=True)
@@ -72,23 +73,19 @@ def main():
     (case / 'sha256.json').write_text(json.dumps(hashes, indent=2))
     for shape, blocked in [('cylinder', False), ('box', False), ('cylinder', True)]:
         label = 'blocked' if blocked else shape
+        request = m1_request(shape, blocked)
+        (case / f'{label}.request.json').write_text(json.dumps(request, indent=2) + '\n', encoding='utf-8')
         with (case / f'{label}.log').open('w') as log:
-            job = subprocess.run([str(binary)], input=json.dumps(dict(files, shape=shape, blocked=blocked)),
-                                 text=True, stdout=subprocess.PIPE, stderr=log, timeout=15)
-        lines = [line.removeprefix('M1_RESULT ') for line in job.stdout.splitlines()
-                 if line.startswith('M1_RESULT ')]
-        check(len(lines) == 1, f'{label} exit {job.returncode}, see log')
-        row = json.loads(lines[0])
+            job, row = run_plan(files, request, log, timeout=30)
         (case / f'{label}.json').write_text(json.dumps(row, indent=2))
-        check(row['executable'] is False and row.get('shape') == shape and row.get('blocked') is blocked,
-              row.get('reason', 'invalid case'))
+        check(row['executable'] is False, row.get('reason', 'invalid case'))
         if blocked:
             check(job.returncode == 2 and row['status'] == 'no_solution' and not row.get('segments')
                   and row.get('failed_stage') == 'transfer', 'expected blocked transfer')
             print('obstacle rejected at transfer')
         else:
             check(job.returncode == 0 and row['status'] == 'planned', row.get('reason', 'failed'))
-            verify(row)
+            verify(row, shape)
     print('M1 PASS (geometry only)')
 
 

@@ -1,11 +1,11 @@
-# 参考平台及独立 M0 模型验证。未在开发机部署完整平台。
+# 参考平台及独立 M0-M3 验证。未在开发机部署完整平台。
 platform:
   repository: https://github.com/2150489918xf-a11y/cobot_magic.git
-  commit: '62932d01c2263d054c73f34eb80a92739b551b00'
+  commit: 'acb7bd32d256e034fdf1b6e25c7944f35bb07106'
   os: 'Ubuntu 22.04'
   ros: humble
-  packages: [agx_arm_description, agx_arm_moveit, cobot_magic_description, cobot_magic_moveit_config]
-  status: model_only_verified_m0_m1_m2
+  packages: [agx_arm_description, agx_arm_moveit, cobot_magic_description, cobot_magic_moveit_config, cobot_magic_mtc]
+  status: m0_m1_m2_verified_m3_platform_adapter
   model_packages_tested: [agx_arm_description, agx_arm_moveit]
   agx_arm_ros: '747d0722074d4cebc095d8d44f3ef68d2023ba6f'
   agx_arm_urdf: '680fa925cd00db7e2628563d2edc5540963045de'
@@ -19,6 +19,8 @@ reference_project:
   version: 'P5.3.2'
   distribution: local_git_history
   adapter_only: [yolo_arm_grasp, yolo_grasp_scene]
+  platform_lock: '62932d01c2263d054c73f34eb80a92739b551b00'
+  m3_platform_deployment: not_applied
 moveit:
   reference_version: '2.5.10'
 mtc:
@@ -26,14 +28,15 @@ mtc:
   branch: humble
   packages: [moveit_task_constructor_core, moveit_task_constructor_msgs]
   verified_version: '0.1.3'
-  status: m0_m1_m2_offline_only
+  status: m3_platform_optional_package_verified
+  platform_package: cobot_magic_mtc
   binary_source: https://mirrors.ustc.edu.cn/ros2/ubuntu
   distribution: jammy
   arch: amd64
   extra_debs: humble-jammy-amd64.sha256
   license: BSD
 preview:
-  status: m2_offline_verified
+  status: m2_m3_offline_verified
   source: system ROS 2 Humble; no new debs
   rviz2: '11.2.30'
   rviz_common: '11.2.30'

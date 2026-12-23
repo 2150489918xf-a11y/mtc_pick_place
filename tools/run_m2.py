@@ -9,7 +9,6 @@ import math
 import os
 from pathlib import Path
 import socket
-import subprocess
 import sys
 import tempfile
 import xml.etree.ElementTree as ET
@@ -22,6 +21,7 @@ from direct_pose import to_generic as direct_to_generic
 from legacy_snapshot import to_generic as legacy_to_generic
 from mtc_common import rigid, rigid_compose, rigid_inverse, with_ticket
 from plan_gate import PlanGate, StalePlan
+from platform_planner import binary as platform_binary, run as run_plan
 
 STAGES = ('preopen', 'pregrasp', 'approach', 'close', 'lift', 'transfer', 'lower', 'release', 'retreat')
 ORDER = ('start', 'preopen', 'pregrasp', 'approach', 'close', 'attach', 'lift', 'transfer', 'lower',
@@ -186,14 +186,9 @@ def verify_result(generic, result, bounds):
 
 
 def run_case(name, generic, binary, files, folder, bounds, expect_planned=True, allow_failure=None):
-    payload = dict(files, request=generic)
     (folder / f'{name}.request.json').write_text(json.dumps(generic, indent=2) + '\n', encoding='utf-8')
     with (folder / f'{name}.log').open('w') as log:
-        job = subprocess.run([str(binary)], input=json.dumps(payload), text=True, stdout=subprocess.PIPE,
-                             stderr=log, timeout=30)
-    lines = [line.removeprefix('M2_RESULT ') for line in job.stdout.splitlines() if line.startswith('M2_RESULT ')]
-    check(len(lines) == 1, f'{name} exit {job.returncode}, see log')
-    result = json.loads(lines[0])
+        job, result = run_plan(files, generic, log, timeout=30)
     check(result.get('ticket') == generic.get('ticket'), f'{name}: ticket not echoed')
     (folder / f'{name}.result.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     failed = result.get('status') == 'no_solution' and not result.get('segments')
@@ -260,7 +255,7 @@ def main():
           'use bash tools/check_m2.bash')
     prefix = Path(get_package_prefix('mtc_pick_place'))
     check(prefix.resolve() == ROOT / 'install/mtc_pick_place', 'unexpected project prefix')
-    binary = prefix / 'lib/mtc_pick_place/m2_plan'
+    binary = platform_binary()
     folder = Path.home() / 'work/results/mtc_pick_place'
     folder.mkdir(parents=True, exist_ok=True)
     case = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(tempfile.mkdtemp(prefix='m2_', dir=folder))
