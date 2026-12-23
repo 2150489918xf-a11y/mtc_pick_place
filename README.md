@@ -2,7 +2,7 @@
 
 让 Cobot Magic 平台上的不同课题都能用 MoveIt Task Constructor（MTC）规划抓取、搬运和放置。第一位使用者是现有的 YOLO 静态抓放项目，第二个验收用例由外部程序直接提供物体位姿和抓姿，不加载任何视觉包。
 
-**M0、M1、M2、M3 和 M4/M4.6 平台可选包接入已验证。** 公共实现位于平台可选包 `cobot_magic_mtc`，当前锁定平台提交 `85b368c`。M1/M2 的规划现在调用平台的 `cobot_magic_mtc_plan`，项目内不再保留第二份通用规划库。现有 P5.3.2 独立保留并仍锁定平台 `62932d0`，尚未升级到新平台包。此处没有真机入口。
+**M0、M1、M2、M3 和 M4/M4.6 平台可选包接入已验证。** 公共实现位于平台可选包 `cobot_magic_mtc`，当前锁定平台提交 `6c97b74`。M1/M2 的规划现在调用平台的 `cobot_magic_mtc_plan`，项目内不再保留第二份通用规划库。现有 P5.3.2 独立保留并仍锁定平台 `62932d0`，尚未升级到新平台包。此处没有真机入口。
 
 新增的 [pick_show](src/mtc_pick_place/src/pick_show.cpp) 在课题仓库定义观察和展示点，复用平台安装的规划库。八段完成后物体仍附着。自定义阶段与默认九段都可在同一个预览面板查看。
 
@@ -13,7 +13,7 @@ bash tools/check_m0.bash
 COBOT_MAGIC_MTC_SETUP="$HOME/work/worktrees/cobot-magic-mtc-m4/install/local_setup.bash" bash tools/check_m4.bash
 ```
 
-M4 检查生成默认九段、八段持物和十段中间点的计时结果，验证无窗口时长预览、九段模拟正常和故障路径、同一几何无规划重计时、发送前票据/摘要/版本校验、持续停止和旧 Marker 清理，并回归 M1–M3；它需要只读 P5.3.2 参考快照（默认 `~/work/reference/p532_f9617bee`）。M2 的[平台适配与预览验收](docs/development/02_M2平台适配与预览验收.md) 保留读取直接位姿、四份历史快照、旧几何契约、迟到结果票据和无窗口预览；M3 的[平台包接入](docs/development/03_M3平台包接入.md) 与 M4 的[分段时长与模拟执行验收](docs/development/04_M4分段时间与模拟执行.md) 分别记录阶段边界。平台接口说明在 [cobot_magic 仓库](https://github.com/2150489918xf-a11y/cobot_magic/blob/85b368c/docs/interfaces/03_MTC任务规划.md)。
+M4 检查生成默认九段、八段持物和十段中间点的计时结果，验证无窗口时长预览、九段模拟正常和故障路径、同一几何无规划重计时、每段发送前的票据、实际目标和版本复核，运动中反馈与迟到接受回执的取消、持续停止和旧 Marker 清理，并回归 M1–M3；它需要只读 P5.3.2 参考快照（默认 `~/work/reference/p532_f9617bee`）。M2 的[平台适配与预览验收](docs/development/02_M2平台适配与预览验收.md) 保留读取直接位姿、四份历史快照、旧几何契约、迟到结果票据和无窗口预览；M3 的[平台包接入](docs/development/03_M3平台包接入.md) 与 M4 的[分段时长与模拟执行验收](docs/development/04_M4分段时间与模拟执行.md) 分别记录阶段边界。平台接口说明在 [cobot_magic 仓库](https://github.com/2150489918xf-a11y/cobot_magic/blob/6c97b74/docs/interfaces/03_MTC任务规划.md)。
 
 预览一条已规划结果时，在 Ubuntu 桌面会话执行 `bash tools/preview_m2.bash <结果目录>/preview_direct.json`。脚本使用独立域 96、回环网络和只读叠加，只显示规划与动画，不连接控制器。带平台计时的结果按轨迹时间播放并显示分段时长；`playback_speed` 只改预览倍速，不改计划时间。无时间字段的 M3 结果明确按固定周期演示。
 
