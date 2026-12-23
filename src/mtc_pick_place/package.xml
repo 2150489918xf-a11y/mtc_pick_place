@@ -14,11 +14,20 @@
   <depend>geometry_msgs</depend>
   <depend>geometric_shapes</depend>
   <depend>nlohmann-json-dev</depend>
+  <depend>std_msgs</depend>
+  <depend>pluginlib</depend>
+  <depend>rviz_common</depend>
+  <build_depend>qtbase5-dev</build_depend>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>visualization_msgs</exec_depend>
   <exec_depend>moveit_kinematics</exec_depend>
   <exec_depend>moveit_planners_ompl</exec_depend>
   <exec_depend>agx_arm_description</exec_depend>
   <exec_depend>agx_arm_moveit</exec_depend>
   <exec_depend>xacro</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
+  <exec_depend>robot_state_publisher</exec_depend>
+  <exec_depend>rviz2</exec_depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

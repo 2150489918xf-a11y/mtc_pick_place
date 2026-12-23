@@ -1,0 +1,5 @@
+<library path="mtc_preview_panel">
+  <class name="mtc_pick_place/Preview" type="mtc_pick_place::PreviewPanel" base_class_type="rviz_common::Panel">
+    <description>离线 MTC 九段规划任务树与分段预览。</description>
+  </class>
+</library>

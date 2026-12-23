@@ -1,0 +1,78 @@
+# Offline MTC preview. Robot TF comes from robot_state_publisher fed by the
+# preview node's /joint_states. The panel only selects and plays stages.
+Panels:
+  - Class: mtc_pick_place/Preview
+    Name: MTC Preview
+  - Class: rviz_common/Displays
+    Name: Displays
+    Property Tree Widget:
+      Splitter Ratio: 0.5
+    Tree Height: 700
+  - Class: rviz_common/Views
+    Name: Views
+    Expanded:
+      - /Current View1
+    Splitter Ratio: 0.5
+Visualization Manager:
+  Class: ''
+  Name: root
+  Enabled: true
+  Global Options:
+    Background Color: 21; 29; 42
+    Fixed Frame: base_link
+    Frame Rate: 30
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Base XY - 10 cm
+      Enabled: true
+      Value: true
+      Alpha: 0.32
+      Color: 108; 138; 167
+      Cell Size: 0.1
+      Plane: XY
+      Plane Cell Count: 24
+      Reference Frame: <Fixed Frame>
+    - Class: rviz_default_plugins/RobotModel
+      Name: Piper
+      Enabled: true
+      Value: true
+      Alpha: 1.0
+      Description Source: Topic
+      Description Topic:
+        Value: /robot_description
+        Reliability Policy: Reliable
+        Durability Policy: Transient Local
+        Depth: 1
+      Visual Enabled: true
+      Collision Enabled: false
+    - Class: rviz_default_plugins/MarkerArray
+      Name: MTC scene, paths and payload
+      Enabled: true
+      Value: true
+      Topic:
+        Value: /mtc_preview/markers
+        Reliability Policy: Reliable
+        Durability Policy: Volatile
+        Depth: 1
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+    - Class: rviz_default_plugins/FocusCamera
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 1.15
+      Pitch: 0.62
+      Yaw: -1.25
+      Focal Point:
+        X: 0.40
+        Y: -0.10
+        Z: 0.12
+      Target Frame: <Fixed Frame>
+      Near Clip Distance: 0.01
+Window Geometry:
+  Width: 1600
+  Height: 950
+  X: 40
+  Y: 40

@@ -5,7 +5,7 @@ platform:
   os: 'Ubuntu 22.04'
   ros: humble
   packages: [agx_arm_description, agx_arm_moveit, cobot_magic_description, cobot_magic_moveit_config]
-  status: model_only_verified_m0_m1
+  status: model_only_verified_m0_m1_m2
   model_packages_tested: [agx_arm_description, agx_arm_moveit]
   agx_arm_ros: '747d0722074d4cebc095d8d44f3ef68d2023ba6f'
   agx_arm_urdf: '680fa925cd00db7e2628563d2edc5540963045de'
@@ -26,9 +26,18 @@ mtc:
   branch: humble
   packages: [moveit_task_constructor_core, moveit_task_constructor_msgs]
   verified_version: '0.1.3'
-  status: m0_m1_offline_only
+  status: m0_m1_m2_offline_only
   binary_source: https://mirrors.ustc.edu.cn/ros2/ubuntu
   distribution: jammy
   arch: amd64
   extra_debs: humble-jammy-amd64.sha256
   license: BSD
+preview:
+  status: m2_offline_verified
+  source: system ROS 2 Humble; no new debs
+  rviz2: '11.2.30'
+  rviz_common: '11.2.30'
+  rviz_default_plugins: '11.2.30'
+  robot_state_publisher: '3.0.3'
+  qtbase5: '5.15.3'
+  note: The official MTC RViz introspection panel is not installed.

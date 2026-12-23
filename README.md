@@ -2,7 +2,9 @@
 
 让 Cobot Magic 平台上的不同课题都能用 MoveIt Task Constructor（MTC）规划抓取、搬运和放置。第一位使用者是现有的 YOLO 静态抓放项目，第二个验收用例由外部程序直接提供物体位姿和抓姿，不加载任何视觉包。
 
-**M1 九段离线规划已通过。** 在已准备好的 Ubuntu 开发机进入 `~/work/projects/mtc_pick_place`，执行 `bash tools/check_m1.bash`。见[九段验收与结果说明](docs/development/01_M1九段离线验收.md)。公共实现拟在 M3 归入平台可选包 `cobot_magic_mtc`。现有 P5.3.2 独立保留。此处没有真机入口。
+**M0、M1、M2 离线验证已通过。** 在已准备好的 Ubuntu 开发机进入 `~/work/projects/mtc_pick_place`，按阶段执行 `bash tools/check_m0.bash`、`bash tools/check_m1.bash`、`bash tools/check_m2.bash`。M2 同时检查直接位姿、四份历史快照、旧几何契约、迟到结果票据和无窗口预览，见[平台适配与预览验收](docs/development/02_M2平台适配与预览验收.md)。公共实现拟在 M3 归入平台可选包 `cobot_magic_mtc`。现有 P5.3.2 独立保留。此处没有真机入口。
+
+预览一条已规划结果时，在 Ubuntu 桌面会话执行 `bash tools/preview_m2.bash <结果目录>/preview_direct.json`。脚本使用独立域 96、回环网络和只读叠加，只显示规划与动画，不连接控制器。
 
 - [项目规划与开发顺序](docs/design/00_项目规划与迁移路线.md) 给出迁移清单、九段动作、对照用例与各阶段验收条件。
 - [平台可选能力接口草案](docs/design/01_平台规划接口与执行边界.md) 约定通用输入输出、轨迹时间与现场反馈的分工。
@@ -10,4 +12,4 @@
 
 完整接口计划接收同一快照的机器人状态、碰撞场景、物体形状和位姿、候选抓姿、放置目标及运动约束，返回分段轨迹、物体附着变化、候选方案和失败原因。规划结果不带执行许可。
 
-[M0](docs/development/00_M0离线验收.md) 保留三段和不可达反例。M1 验证固定圆柱、长方体、持物搬运和障碍阻断。实际视觉快照、任意放置目标和 RViz 适配待 M2。
+[M0](docs/development/00_M0离线验收.md) 保留三段和不可达反例。M1 验证固定圆柱、长方体、持物搬运和障碍阻断。M2 接通直接位姿和历史快照，并用自有 RViz 面板显示三组九段、失败阶段和可播放轨迹。旧项目的 B 点交互仍留在 P5.3.2；下一阶段 M3 再把公共实现交给平台可选包。
