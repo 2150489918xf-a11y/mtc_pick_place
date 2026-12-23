@@ -8,6 +8,7 @@ import json
 import math
 import os
 import sys
+import time
 
 import rclpy
 from rclpy.executors import ExternalShutdownException
@@ -35,6 +36,102 @@ BUSINESS_TO_LEAVES = {
     'detach': ('detach',), 'release': ('release',), 'retreat': ('retreat',),
 }
 MOTION = {'preopen', 'pregrasp', 'approach', 'close', 'lift', 'transfer', 'lower', 'release', 'retreat'}
+
+
+def validate_timing(result):
+    """Return True for a complete M4 timing, False for historical untimed plans.
+
+    A partial, malformed or out-of-bound timing is rejected instead of being
+    presented as a timed plan. Only the platform's documented M4 algorithm is
+    accepted by this preview.
+    """
+    if result.get('status') != 'planned':
+        if any(key in result for key in ('timing_version', 'total_duration_ns', 'geometry_version')):
+            raise ValueError('timing_on_non_planned_result')
+        return False
+    segments = result.get('segments')
+    if not isinstance(segments, list) or not segments:
+        raise ValueError('missing_segments')
+    fields = ('time_from_start_ns', 'duration_ns', 'velocity_scale', 'acceleration_scale')
+    flags = [all(key in segment for key in fields) for segment in segments]
+    if not any(flags):
+        if any(key in result for key in ('timing_version', 'total_duration_ns', 'geometry_version')):
+            raise ValueError('partial_timing_metadata')
+        return False
+    if not all(flags):
+        raise ValueError('partial_timing_segments')
+    if result.get('timing_algorithm') != 'quintic_zero_end_v1':
+        raise ValueError('unknown_timing_algorithm')
+    if not isinstance(result.get('timing_version'), str) or not result['timing_version']:
+        raise ValueError('missing_timing_version')
+    if not isinstance(result.get('geometry_version'), str) or not result['geometry_version']:
+        raise ValueError('missing_geometry_version')
+    limits = result.get('timing_limits')
+    joint_names = result.get('joint_names')
+    if (not isinstance(limits, dict) or not isinstance(joint_names, list) or len(joint_names) != 7
+            or any(name not in limits for name in joint_names)):
+        raise ValueError('invalid_timing_limits')
+    total = 0
+    for segment in segments:
+        times = segment.get('time_from_start_ns')
+        path = segment.get('path')
+        duration = segment.get('duration_ns')
+        if (not isinstance(times, list) or not isinstance(path, list) or len(times) != len(path) or len(times) < 2
+                or not all(type(t) is int for t in times) or times[0] != 0
+                or any(a >= b for a, b in zip(times, times[1:]))
+                or type(duration) is not int or duration != times[-1] or duration <= 0):
+            raise ValueError('invalid_timing_sequence')
+        velocity_scale, acceleration_scale = segment.get('velocity_scale'), segment.get('acceleration_scale')
+        if (type(velocity_scale) not in (int, float) or type(acceleration_scale) not in (int, float)
+                or not all(math.isfinite(value) and 0.0 < value <= 1.0
+                           for value in (velocity_scale, acceleration_scale))):
+            raise ValueError('invalid_timing_scale')
+        for previous, current in zip(path, path[1:]):
+            if not all(type(value) in (int, float) and math.isfinite(value) for value in previous + current):
+                raise ValueError('invalid_timing_path')
+        for previous, current, start_time, end_time in zip(path, path[1:], times, times[1:]):
+            dt = end_time - start_time
+            for index, name in enumerate(joint_names):
+                delta = abs(current[index] - previous[index])
+                if delta == 0.0:
+                    continue
+                limit = limits[name]
+                velocity = float(limit['velocity']) * velocity_scale
+                acceleration = float(limit['acceleration']) * acceleration_scale
+                if 1.875 * delta / (dt * 1e-9) > velocity * (1 + 1e-9):
+                    raise ValueError('timing_velocity_bound')
+                if 5.773502691896258 * delta / ((dt * 1e-9) ** 2) > acceleration * (1 + 1e-9):
+                    raise ValueError('timing_acceleration_bound')
+        total += duration
+    if result.get('total_duration_ns') != total:
+        raise ValueError('timing_total_mismatch')
+    return True
+
+
+def validate_ticket(document):
+    request = document.get('request') or {}
+    result = document.get('result') or {}
+    request_ticket, result_ticket = request.get('ticket'), result.get('ticket')
+    timed = any('time_from_start_ns' in segment for segment in result.get('segments', [])) \
+        or 'timing_version' in result
+    if timed:
+        if (not isinstance(request_ticket, dict) or not isinstance(result_ticket, dict)
+                or not isinstance(request_ticket.get('attempt_id'), str) or not request_ticket['attempt_id']):
+            raise ValueError('missing_ticket')
+    if request_ticket is not None or result_ticket is not None:
+        if not isinstance(request_ticket, dict) or not isinstance(result_ticket, dict) or request_ticket != result_ticket:
+            raise ValueError('ticket_mismatch')
+    if result.get('status') == 'planned':
+        request_has_timing = isinstance(request.get('timing'), dict)
+        if request_has_timing != timed:
+            raise ValueError('timing_request_mismatch')
+
+
+def read_plan_file(path):
+    with open(path, encoding='utf-8') as stream:
+        document = json.load(stream)
+    validate_ticket(document)
+    return document, validate_timing(document['result'])
 
 
 def quat_from_matrix(rotation):
@@ -109,14 +206,14 @@ class Preview(Node):
             raise RuntimeError('preview requires isolated ROS_DOMAIN_ID=96 and ROS_LOCALHOST_ONLY=1')
         self.declare_parameter('plan_file', '')
         self.declare_parameter('display_period_ms', 20)
+        self.declare_parameter('playback_speed', 1.0)
         path = self.get_parameter('plan_file').value
         if not isinstance(path, str) or not path:
             raise RuntimeError('plan_file parameter is required')
-        with open(path, encoding='utf-8') as stream:
-            document = json.load(stream)
-        self.request = document['request']
-        self.result = document['result']
-        self.plan_file = path
+        document, timed = read_plan_file(path)
+        self.playback_speed = float(self.get_parameter('playback_speed').value)
+        if not math.isfinite(self.playback_speed) or self.playback_speed <= 0.0:
+            raise RuntimeError('playback_speed must be finite and positive')
         self.period = max(1, min(500, int(self.get_parameter('display_period_ms').value))) / 1000.0
 
         self.tree_qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
@@ -127,15 +224,7 @@ class Preview(Node):
         self.joint_publisher = self.create_publisher(JointState, '/joint_states', 10)
         self.create_subscription(String, 'command', self.command, 10)
 
-        self.segments = self.result.get('segments', [])
-        self.stage_index = {segment['name']: segment for segment in self.segments}
-        self.joint_names = self.result.get('joint_names', [])
-        self.queue = []
-        self.queue_position = 0
-        self.playing_stage = ''
-        self.play_mode = ''
-        self.initial_dynamic = self.dynamic_pose()
-        self.current_dynamic = self.initial_dynamic
+        self._set_document(path, document, timed)
         self.timer = self.create_timer(self.period, self.tick)
         self.scene_timer = self.create_timer(1.0, self.refresh)
         self.publish_tree()
@@ -145,6 +234,27 @@ class Preview(Node):
         self.get_logger().info(
             f"plan {path}: {self.result.get('status')} {self.result.get('failed_stage', '')} "
             f"{self.result.get('reason', '')}")
+
+    def _set_document(self, path, document, timed):
+        self.request = document['request']
+        self.result = document['result']
+        self.plan_file = path
+        self.timed = timed
+        ticket = self.request.get('ticket')
+        self.plan_id = (ticket.get('attempt_id') if isinstance(ticket, dict)
+                        and isinstance(ticket.get('attempt_id'), str) and ticket['attempt_id'] else str(path))
+        self.segments = self.result.get('segments', [])
+        self.stage_index = {segment['name']: segment for segment in self.segments}
+        self.joint_names = self.result.get('joint_names', [])
+        self.queue = []
+        self.queue_position = 0
+        self.timed_queue = []
+        self.timed_index = 0
+        self.timed_start = 0.0
+        self.playing_stage = ''
+        self.play_mode = ''
+        self.initial_dynamic = self.dynamic_pose()
+        self.current_dynamic = self.initial_dynamic
 
     def stamp(self):
         return self.get_clock().now().to_msg()
@@ -304,19 +414,29 @@ class Preview(Node):
             for name, kind in names:
                 segment = self.stage_index.get(name)
                 samples = len(segment['path']) if segment else 0
-                children.append({'name': name, 'kind': kind, 'status': stage_status(name), 'samples': samples})
+                duration = int(segment.get('duration_ns', 0)) if segment and kind == 'motion' and self.timed else 0
+                children.append({'name': name, 'kind': kind, 'status': stage_status(name), 'samples': samples,
+                                 'duration_ns': duration})
             if any(child['status'] == 'failed' for child in children):
                 status = 'failed'
             elif all(child['status'] == 'planned' for child in children):
                 status = 'planned'
             else:
                 status = 'not_reached'
-            groups.append({'name': group, 'kind': 'container', 'status': status, 'children': children})
+            duration = sum(child['duration_ns'] for child in children)
+            groups.append({'name': group, 'kind': 'container', 'status': status, 'duration_ns': duration,
+                           'children': children})
         return {
             'task': self.result.get('template', 'pick_place'), 'schema': self.result.get('schema', ''),
             'status': self.result.get('status', 'error'),
             'failed_stage': self.result.get('failed_stage_business', self.result.get('failed_stage', '')),
             'reason': self.result.get('reason', ''), 'executable': False, 'stages': groups,
+            'timed': bool(planned and self.timed),
+            'timing_mode': 'trajectory' if planned and self.timed else ('fixed_period' if planned else 'none'),
+            'total_duration_ns': int(self.result.get('total_duration_ns', 0)) if self.timed else 0,
+            'playback_speed': self.playback_speed, 'plan_id': self.plan_id,
+            'timing_version': self.result.get('timing_version', '') if self.timed else '',
+            'geometry_version': self.result.get('geometry_version', '') if self.timed else '',
         }
 
     def publish_tree(self):
@@ -331,15 +451,80 @@ class Preview(Node):
             'plan_status': self.result.get('status', 'error'),
             'failed_stage': self.result.get('failed_stage_business', self.result.get('failed_stage', '')),
             'reason': self.result.get('reason', ''), 'executable': False,
+            'timed': bool(self.timed), 'plan_id': self.plan_id, 'playback_speed': self.playback_speed,
+            'total_duration_ns': int(self.result.get('total_duration_ns', 0)) if self.timed else 0,
         }, ensure_ascii=False, separators=(',', ':'))
         self.status_publisher.publish(message)
+
+    def load_plan(self, path):
+        document, timed = read_plan_file(path)
+        self._set_document(path, document, timed)
+        self.publish_tree()
+        self.publish_scene()
+        self.publish_current_dynamic()
+        self.publish_status('ready')
+
+    def _timed_timeline(self, action, stage=None):
+        entries = []
+        base = 0
+        if action == 'play_all':
+            for segment in self.segments:
+                times = segment.get('time_from_start_ns', [])
+                paths = segment.get('path', [])
+                hands = segment.get('hands', [])
+                objects = segment.get('objects', [])
+                start = 0 if not entries else 1
+                for index in range(start, min(len(paths), len(times))):
+                    entries.append((base + times[index], segment['name'], paths[index], objects[index],
+                                    hands[index] if index < len(hands) else None))
+                base += int(segment.get('duration_ns', 0))
+            return entries, 'all'
+        segment = self.stage_index.get(stage)
+        if segment is None:
+            return [], stage
+        times = segment.get('time_from_start_ns', [])
+        paths = segment.get('path', [])
+        hands = segment.get('hands', [])
+        objects = segment.get('objects', [])
+        for index in range(min(len(paths), len(times))):
+            entries.append((times[index], stage, paths[index], objects[index],
+                            hands[index] if index < len(hands) else None))
+        return entries, stage
 
     def command(self, message):
         try:
             command = json.loads(message.data)
             action = command.get('action')
+            requested_plan = command.get('plan_id')
+            if requested_plan is not None and requested_plan != self.plan_id:
+                return  # late command for a previous plan
+            if action == 'load_plan':
+                path = command.get('plan_file')
+                if not isinstance(path, str) or not path:
+                    raise ValueError('plan_file is required')
+                self.load_plan(path)
+                return
+            if action == 'set_speed':
+                speed = command.get('speed')
+                if type(speed) not in (int, float) or not math.isfinite(speed) or speed <= 0.0:
+                    raise ValueError('invalid playback speed')
+                speed = float(speed)
+                if self.timed and self.timed_queue:
+                    elapsed_ns = (time.monotonic() - self.timed_start) * 1e9 * self.playback_speed
+                    self.timed_start = time.monotonic() - elapsed_ns / (1e9 * speed)
+                self.playback_speed = speed
+                self.publish_tree()
+                if self.timed_queue:
+                    self.publish_status('playing', stage=self.playing_stage, position=self.timed_index,
+                                        total=len(self.timed_queue))
+                else:
+                    self.publish_status('ready')
+                return
             if action == 'stop':
                 self.queue = []
+                self.queue_position = 0
+                self.timed_queue = []
+                self.timed_index = 0
                 self.playing_stage = ''
                 self.play_mode = ''
                 self.publish_status('stopped')
@@ -348,7 +533,31 @@ class Preview(Node):
                 self.publish_status('error')
                 return
             if action == 'play_all':
-                queue = []
+                stage = 'all'
+            elif action == 'play_stage':
+                stage = command.get('stage')
+                if stage not in self.stage_index:
+                    self.publish_status('error', stage=str(stage))
+                    return
+            else:
+                self.publish_status('error')
+                return
+            if self.timed:
+                queue, stage = self._timed_timeline(action, stage)
+                if not queue:
+                    self.publish_status('done', stage=stage)
+                    return
+                self.queue = []
+                self.queue_position = 0
+                self.timed_queue = queue
+                self.timed_index = 0
+                self.timed_start = time.monotonic()
+                self.playing_stage = stage
+                self.play_mode = 'all' if action == 'play_all' else 'stage'
+                self.tick_timed()
+                return
+            queue = []
+            if action == 'play_all':
                 for segment in self.segments:
                     hands = segment.get('hands', [])
                     objects = segment.get('objects', [])
@@ -357,33 +566,37 @@ class Preview(Node):
                     for index in range(start, len(paths)):
                         queue.append((segment['name'], paths[index], objects[index],
                                       hands[index] if index < len(hands) else None))
-                stage = 'all'
-            elif action == 'play_stage':
-                stage = command.get('stage')
-                segment = self.stage_index.get(stage)
-                if segment is None:
-                    self.publish_status('error', stage=str(stage))
-                    return
+            else:
+                segment = self.stage_index[stage]
                 hands = segment.get('hands', [])
                 objects = segment.get('objects', [])
                 queue = [(stage, path, objects[index], hands[index] if index < len(hands) else None)
                          for index, path in enumerate(segment.get('path', []))]
-            else:
-                self.publish_status('error')
-                return
             if not queue:
                 self.publish_status('done', stage=stage)
                 return
             self.queue, self.queue_position, self.playing_stage = queue, 0, stage
             self.play_mode = 'all' if action == 'play_all' else 'stage'
             self.step()
-        except (TypeError, ValueError, KeyError, IndexError) as error:
+        except (TypeError, ValueError, KeyError, IndexError, OSError) as error:
             self.get_logger().warning(f'invalid preview command: {error}')
             self.publish_status('error')
 
     def tick(self):
-        if self.queue:
+        if self.timed:
+            if self.timed_queue:
+                self.tick_timed()
+        elif self.queue:
             self.step()
+
+    def _publish_sample(self, stage, path, object_pose, hand_pose):
+        self.current_dynamic = (object_pose, hand_pose)
+        message = JointState()
+        message.header.stamp = self.stamp()
+        message.name = list(self.joint_names)
+        message.position = [float(v) for v in path]
+        self.joint_publisher.publish(message)
+        self.marker_publisher.publish(MarkerArray(markers=self.dynamic_markers(object_pose, hand_pose)))
 
     def step(self):
         if self.queue_position >= len(self.queue):
@@ -393,15 +606,29 @@ class Preview(Node):
             return
         stage, path, object_pose, hand_pose = self.queue[self.queue_position]
         self.queue_position += 1
-        self.current_dynamic = (object_pose, hand_pose)
-        message = JointState()
-        message.header.stamp = self.stamp()
-        message.name = list(self.joint_names)
-        message.position = [float(v) for v in path]
-        self.joint_publisher.publish(message)
-        self.marker_publisher.publish(MarkerArray(markers=self.dynamic_markers(object_pose, hand_pose)))
+        self._publish_sample(stage, path, object_pose, hand_pose)
         if self.queue_position == 1 or self.queue_position % 25 == 0:
             self.publish_status('playing', stage=stage, position=self.queue_position, total=len(self.queue))
+
+    def tick_timed(self):
+        if not self.timed_queue:
+            return
+        elapsed_ns = int((time.monotonic() - self.timed_start) * 1e9 * self.playback_speed)
+        due = None
+        while (self.timed_index < len(self.timed_queue)
+               and self.timed_queue[self.timed_index][0] <= elapsed_ns):
+            due = self.timed_queue[self.timed_index]
+            self.timed_index += 1
+        if due is not None:
+            _, stage, path, object_pose, hand_pose = due
+            self._publish_sample(stage, path, object_pose, hand_pose)
+            if self.timed_index == 1 or self.timed_index % 25 == 0:
+                self.publish_status('playing', stage=self.playing_stage, position=self.timed_index,
+                                    total=len(self.timed_queue))
+        if self.timed_index >= len(self.timed_queue) and elapsed_ns >= self.timed_queue[-1][0]:
+            self.timed_queue = []
+            self.timed_index = 0
+            self.publish_status('done', stage=self.playing_stage)
 
 
 def main(argv=None):

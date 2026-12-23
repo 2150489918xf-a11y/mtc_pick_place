@@ -28,7 +28,8 @@ def preview(context):
              parameters=[{'robot_description': ParameterValue(urdf, value_type=str)}],
              on_exit=Shutdown()),
         Node(package='mtc_pick_place', executable='m2_preview', output='screen',
-             parameters=[{'plan_file': ParameterValue(plan, value_type=str)}],
+             parameters=[{'plan_file': ParameterValue(plan, value_type=str),
+                          'playback_speed': float(LaunchConfiguration('playback_speed').perform(context))}],
              on_exit=Shutdown()),
         Node(package='rviz2', executable='rviz2', output='screen', arguments=['-d', rviz_config],
              condition=IfCondition(LaunchConfiguration('gui')), on_exit=Shutdown()),
@@ -42,5 +43,6 @@ def generate_launch_description():
         DeclareLaunchArgument('plan_file', description='Combined request/result JSON written by tools/run_m2.py'),
         DeclareLaunchArgument('gui', default_value='true'),
         DeclareLaunchArgument('rviz_config', default_value=''),
+        DeclareLaunchArgument('playback_speed', default_value='1.0', description='预览倍速；不修改计划时间'),
         OpaqueFunction(function=preview),
     ])

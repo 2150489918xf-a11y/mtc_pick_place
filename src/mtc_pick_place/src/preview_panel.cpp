@@ -2,12 +2,14 @@
 // sends playback commands to the preview node; it has no controller access.
 #include <QBrush>
 #include <QColor>
+#include <QComboBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QTimer>
 #include <QTreeWidget>
@@ -36,13 +38,26 @@ class PreviewPanel final : public rviz_common::Panel
   QPushButton* play_all = new QPushButton("播放全部");
   QPushButton* play_stage = new QPushButton("播放所选阶段");
   QPushButton* stop = new QPushButton("停止");
+  QPushButton* load_plan = new QPushButton("加载计划");
+  QLineEdit* plan_path = new QLineEdit;
+  QComboBox* speed_box = new QComboBox;
+  QString plan_id;
 
-  void send(const QJsonObject& command)
+  void send(QJsonObject command)
   {
     if (!command_publisher) return;
+    if (!plan_id.isEmpty() && !command.contains("plan_id")) command.insert("plan_id", plan_id);
     Text message;
     message.data = QJsonDocument(command).toJson(QJsonDocument::Compact).toStdString();
     command_publisher->publish(message);
+  }
+
+  static QString duration_text(qint64 nanoseconds)
+  {
+    if (nanoseconds <= 0) return QString("—");
+    if (nanoseconds >= 1000000000LL)
+      return QString::number(static_cast<double>(nanoseconds) / 1e9, 'f', 3) + " s";
+    return QString::number(static_cast<double>(nanoseconds) / 1e6, 'f', 1) + " ms";
   }
 
   static QString status_text(const QString& status)
@@ -71,7 +86,8 @@ class PreviewPanel final : public rviz_common::Panel
     const QString status = stage["status"].toString();
     item->setText(0, name);
     item->setText(1, status_text(status));
-    item->setText(2, kind == "motion" ? QString::number(stage["samples"].toInt()) : QString("场景事件"));
+    item->setText(2, kind == "motion" ? duration_text(stage["duration_ns"].toVariant().toLongLong()) : QString("—"));
+    item->setText(3, kind == "motion" ? QString::number(stage["samples"].toInt()) : QString("场景事件"));
     item->setData(0, Qt::UserRole, name);
     item->setData(0, Qt::UserRole + 1, kind);
     color_status(item, status);
@@ -81,12 +97,14 @@ class PreviewPanel final : public rviz_common::Panel
   void rebuild_tree(const QJsonObject& data)
   {
     tree->clear();
+    plan_id = data["plan_id"].toString();
     for (const auto& group : data["stages"].toArray()) {
       const auto stage = group.toObject();
       auto* item = new QTreeWidgetItem(tree);
       item->setText(0, stage["name"].toString());
       item->setText(1, status_text(stage["status"].toString()));
-      item->setText(2, "");
+      item->setText(2, duration_text(stage["duration_ns"].toVariant().toLongLong()));
+      item->setText(3, "");
       item->setData(0, Qt::UserRole, stage["name"].toString());
       item->setData(0, Qt::UserRole + 1, "container");
       color_status(item, stage["status"].toString());
@@ -97,6 +115,12 @@ class PreviewPanel final : public rviz_common::Panel
     const QString failed = data["failed_stage"].toString();
     const QString reason = data["reason"].toString();
     QString text = plan == "planned" ? "规划完成，可预览分段轨迹" : "未找到完整方案";
+    if (plan == "planned") {
+      if (data["timed"].toBool())
+        text += " · 总时长 " + duration_text(data["total_duration_ns"].toVariant().toLongLong());
+      else
+        text += " · 固定周期演示（无时间数据）";
+    }
     if (!failed.isEmpty()) text += " · 失败阶段 " + failed;
     state->setText(text);
     detail->setText(reason.isEmpty() ? "规划结果只用于显示，不包含执行许可" : reason);
@@ -118,9 +142,15 @@ class PreviewPanel final : public rviz_common::Panel
     else if (playback == "error") {
       const QString plan = data["plan_status"].toString();
       text = plan == "no_solution" ? "没有可播放的完整方案" : "预览命令无效";
-    } else if (playback == "ready")
-      text = "预览已就绪";
-    else
+    } else if (playback == "ready") {
+      if (data["plan_status"].toString() == "planned") {
+        text = data["timed"].toBool()
+          ? "预览已就绪 · 总时长 " + duration_text(data["total_duration_ns"].toVariant().toLongLong())
+          : "预览已就绪（固定周期演示）";
+      } else {
+        text = "预览已就绪";
+      }
+    } else
       text = playback;
     state->setText(text);
     const QString reason = data["reason"].toString();
@@ -134,11 +164,12 @@ public:
   explicit PreviewPanel(QWidget* parent = nullptr) : rviz_common::Panel(parent)
   {
     auto* layout = new QVBoxLayout;
-    tree->setColumnCount(3);
-    tree->setHeaderLabels({ "阶段", "状态", "采样" });
+    tree->setColumnCount(4);
+    tree->setHeaderLabels({ "阶段", "状态", "时长", "采样" });
     tree->header()->setSectionResizeMode(0, QHeaderView::Stretch);
     tree->header()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     tree->header()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
+    tree->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     layout->addWidget(state);
     layout->addWidget(tree, 1);
     layout->addWidget(detail);
@@ -147,10 +178,40 @@ public:
     buttons->addWidget(play_stage);
     buttons->addWidget(stop);
     layout->addLayout(buttons);
+    auto* file_row = new QHBoxLayout;
+    file_row->addWidget(new QLabel("计划文件"));
+    plan_path->setPlaceholderText("组合请求/结果的 JSON 路径");
+    file_row->addWidget(plan_path, 1);
+    file_row->addWidget(load_plan);
+    layout->addLayout(file_row);
+    auto* speed_row = new QHBoxLayout;
+    speed_row->addWidget(new QLabel("预览倍速"));
+    for (double speed : { 0.25, 0.5, 1.0, 2.0, 5.0, 10.0 })
+      speed_box->addItem(QString::number(speed, 'g', 4) + "×", speed);
+    speed_box->setCurrentIndex(2);
+    speed_box->setToolTip("只改变预览时间，不改写原计划的分段时长与总时长");
+    speed_row->addWidget(speed_box);
+    speed_row->addStretch();
+    layout->addLayout(speed_row);
     setLayout(layout);
 
     connect(play_all, &QPushButton::clicked, this, [this] { send(QJsonObject{ { "action", "play_all" } }); });
     connect(stop, &QPushButton::clicked, this, [this] { send(QJsonObject{ { "action", "stop" } }); });
+    connect(load_plan, &QPushButton::clicked, this, [this] {
+      const QString path = plan_path->text().trimmed();
+      if (path.isEmpty()) return;
+      QJsonObject command;
+      command["action"] = "load_plan";
+      command["plan_file"] = path;
+      send(command);
+    });
+    connect(speed_box, static_cast<void(QComboBox::*)(int)>(&QComboBox::currentIndexChanged),
+            this, [this](int) {
+      QJsonObject command;
+      command["action"] = "set_speed";
+      command["speed"] = speed_box->currentData().toDouble();
+      send(command);
+    });
     connect(play_stage, &QPushButton::clicked, this, [this] {
       auto* item = tree->currentItem();
       if (!item) return;
