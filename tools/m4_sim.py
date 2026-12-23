@@ -8,12 +8,14 @@ from __future__ import annotations
 
 from concurrent.futures import Future
 from dataclasses import dataclass
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
 import numpy as np
+import yaml
 
 REFERENCE = Path(os.environ.get('P532_REFERENCE', str(Path.home() / 'work/reference/p532_f9617bee')))
 if not (REFERENCE / 'yolo_arm_grasp').is_dir():
@@ -30,8 +32,31 @@ from yolo_arm_grasp.grasp_execution import ExecutionSettings, ExecutionStage
 from yolo_arm_grasp.placement_plan import NAMES, STAGES
 
 from m4_common import check_timing
+from mtc_common import digest
 from plan_gate import PlanGate, StalePlan
 from run_m2 import old_request_from_generic, urdf_bounds
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def verify_reference(lock_path=None):
+    """Reject a changed reference snapshot or mismatched platform lock."""
+    lock_file = Path(lock_path or ROOT / 'dependencies/platform.lock.yaml')
+    lock = yaml.safe_load(lock_file.read_text(encoding='utf-8'))
+    reference = lock.get('simulation_reference') or {}
+    if reference.get('commit') != (lock.get('reference_project') or {}).get('commit'):
+        raise RuntimeError('reference_commit_lock_mismatch')
+    expected_platform = (lock.get('platform') or {}).get('commit')
+    if os.environ.get('PLATFORM_REV') and expected_platform != os.environ['PLATFORM_REV']:
+        raise RuntimeError('platform_commit_lock_mismatch')
+    expected = reference.get('files_sha256') or {}
+    if not expected:
+        raise RuntimeError('reference_digest_manifest_missing')
+    for name, wanted in expected.items():
+        file = REFERENCE / 'yolo_arm_grasp' / name
+        if not file.is_file() or sha256(file.read_bytes()).hexdigest() != wanted:
+            raise RuntimeError('reference_digest_mismatch:' + name)
+    return lock
 
 
 class TimedGate:
@@ -41,7 +66,12 @@ class TimedGate:
         self._gate = PlanGate()
 
     def issue(self, request):
-        self._gate.issue(request.get('ticket'))
+        ticket = request.get('ticket')
+        if not isinstance(ticket, dict) or not isinstance(ticket.get('scene_sha256'), str):
+            raise StalePlan('missing_scene_digest')
+        if digest({key: value for key, value in request.items() if key != 'ticket'}) != ticket['scene_sha256']:
+            raise StalePlan('scene_digest_mismatch')
+        self._gate.issue(ticket)
 
     def revoke(self, reason='cancelled'):
         self._gate.revoke(reason)
@@ -49,16 +79,22 @@ class TimedGate:
     def current(self):
         return self._gate.current()
 
-    def accept(self, result, expected_timing_version=None):
-        if not isinstance(result, dict) or not isinstance(result.get('timing_version'), str) \
-                or not result['timing_version']:
+    def accept(self, result, expected_timing_version=None, expected_geometry_version=None):
+        if not isinstance(result, dict) or result.get('status') != 'planned' or \
+                result.get('executable') is not False:
+            raise StalePlan('not_a_planned_result')
+        if not isinstance(result.get('timing_version'), str) or not result['timing_version']:
             raise StalePlan('missing_timing_version')
+        if not isinstance(result.get('geometry_version'), str) or not result['geometry_version']:
+            raise StalePlan('missing_geometry_version')
         ticket = result.get('ticket')
         if not isinstance(ticket, dict):
             raise StalePlan('missing_result_ticket')
         self._gate.accept(ticket, result)
         if expected_timing_version is not None and result['timing_version'] != expected_timing_version:
             raise StalePlan('timing_version_changed')
+        if expected_geometry_version is not None and result['geometry_version'] != expected_geometry_version:
+            raise StalePlan('geometry_version_changed')
         check_timing(result)
         return result
 
@@ -138,8 +174,27 @@ def _goal(segment, side):
     return goal
 
 
+def _release_goal(segment, start_width):
+    """Keep platform release times; start opening from the measured width."""
+    goal = FollowJointTrajectory.Goal()
+    goal.trajectory.joint_names = [NAMES[6]]
+    original = [float(row[6]) for row in segment['path']]
+    low, high = original[0], original[-1]
+    if not (high - low > 0.0) or not (0.0 < start_width < high):
+        raise ValueError('release_width_out_of_range')
+    for value, stamp in zip(original, segment['time_from_start_ns']):
+        point = JointTrajectoryPoint()
+        point.positions = [start_width + (value - low) * (high - start_width) / (high - low)]
+        point.velocities = [0.0]
+        point.accelerations = [0.0]
+        point.time_from_start = Duration(nanoseconds=int(stamp)).to_msg()
+        goal.trajectory.points.append(point)
+    return goal
+
+
 def prepare(document, files):
     request, result = document['request'], document['result']
+    verify_reference()
     check_timing(result)
     if request.get('template') != 'pick_place' or result.get('template') != 'pick_place' \
             or 'placement' not in request:
@@ -162,12 +217,6 @@ def prepare(document, files):
             raise RuntimeError(f'legacy/platform geometry differs: {name}')
         side = 'gripper' if name in ('preopen', 'close', 'release') else 'arm'
         target = path[-1].copy()
-        if name == 'close':
-            # The old executor stops closing when contact is detected. Keeping
-            # its minimum-width target preserves that contact contract while
-            # the goal points and all durations still come from the platform
-            # timed segment (no old timed_goal call is made).
-            target[6] = settings.close_target_width_m
         stages.append(ExecutionStage(name=name, side=side, goal=_goal(pseg, side),
                                      start=path[0].copy(), target=target,
                                      seconds=pseg['duration_ns'] / 1e9))
@@ -178,39 +227,66 @@ def prepare(document, files):
 class Simulation:
     """One independent fake-clock session around the old GraspSession."""
 
-    def __init__(self, prepared, plan_id=None, clock=None):
+    def __init__(self, prepared, plan_id=None, clock=None, *, gate=None,
+                 expected_timing_version=None, expected_geometry_version=None):
         self.prepared = prepared
         self.clock = clock or FakeClock()
         self.clients = {'arm': MockClient(), 'gripper': MockClient()}
         self.record = {'completed': []}
+        self.gate = gate
+        self.expected_timing_version = expected_timing_version
+        self.expected_geometry_version = expected_geometry_version
         request = prepared.request
         self.ticket = (plan_id or request.get('request_id') or 'plan',
                        request['ticket']['attempt_id'])
         self.session = None
         self._old_time = None
         self._old_measured = None
+        self.stage_start_ns = None
+        self.action_end_ns = None
+        self.timeline = []
+        self.close_contact_width = None
 
     def __enter__(self):
+        result = self.prepared.result
+        if self.gate is not None:
+            self.gate.accept(result, expected_timing_version=self.expected_timing_version,
+                             expected_geometry_version=self.expected_geometry_version)
+        else:
+            if not isinstance(result.get('ticket'), dict) or result.get('ticket') != self.prepared.request.get('ticket'):
+                raise ValueError('ticket_mismatch')
+            if self.expected_timing_version is not None and \
+                    result.get('timing_version') != self.expected_timing_version:
+                raise ValueError('timing_version_changed')
+            if self.expected_geometry_version is not None and \
+                    result.get('geometry_version') != self.expected_geometry_version:
+                raise ValueError('geometry_version_changed')
         self._old_time = grasp_session.time
         self._old_measured = grasp_session.measured_release
         grasp_session.time = self.clock
-        self._old_measured = grasp_session.measured_release
         release_stage = self.prepared.release_stage
         settings = self.prepared.settings
         require = pick_cycle.require
+        release_segment = next(segment for segment in self.prepared.result['segments']
+                               if segment['name'] == 'release')
 
         def platform_measured_release(stage, width, release_settings):
             require(stage.name == 'release' and width is not None and
                     release_stage.target[6] - width > release_settings.gripper_tolerance_m,
                     'insufficient_release_clearance')
-            require(abs(float(width) - float(release_stage.start[6])) <= release_settings.gripper_tolerance_m,
-                    'platform_release_width_mismatch')
-            return release_stage
+            width = float(width)
+            if abs(width - float(release_stage.start[6])) <= 1e-12:
+                return release_stage
+            start = release_stage.start.copy()
+            start[6] = width
+            return ExecutionStage('release', 'gripper', _release_goal(release_segment, width),
+                                  start, release_stage.target.copy(), release_stage.seconds)
 
         grasp_session.measured_release = platform_measured_release
         self.session = grasp_session.GraspSession(
             self.ticket, list(self.prepared.stages), 'pick_place', settings, self.prepared.bounds,
             float(self.prepared.request['grasp_width']), self.clients, self.record)
+        self.close_contact_width = float(self.session.model_width + settings.gripper_tolerance_m + 0.0005)
         return self
 
     def __exit__(self, exc_type, exc, traceback):
@@ -265,6 +341,7 @@ class Simulation:
             raise RuntimeError(self.session.reason)
         if self.session.phase != 'goal_response':
             raise RuntimeError(f'goal not sent: {name} phase {self.session.phase}')
+        self.stage_start_ns = self.clock.now_ns
         return name
 
     def accept_current(self):
@@ -284,10 +361,20 @@ class Simulation:
             q[6] = self.session.width
         return q
 
+    def advance_action_clock(self, stage=None):
+        """Advance the fake clock by the platform segment duration."""
+        stage = stage or self.session.steps[self.session.index]
+        end_ns = self.stage_start_ns + int(round(stage.seconds * 1e9))
+        if end_ns > self.clock.now_ns:
+            self.clock.now_ns = end_ns
+        self.action_end_ns = end_ns
+        return end_ns
+
     def succeed_current(self, handle):
         name = self.session.moves[self.session.index]
         stage = self.session.steps[self.session.index]
         q = self._target_q(name, stage)
+        self.advance_action_clock(stage)
         handle.result.set_result(SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED,
                                                  result=SimpleNamespace(error_code=0)))
         self.tick(q, self._target_force(name))
@@ -301,8 +388,8 @@ class Simulation:
         name = 'close'
         stage = self.session.steps[self.session.index]
         q = self._start_q(stage)
-        q[6] = float(self.session.model_width)
-        contact_now = self.clock.now_ns + 220_000_000
+        q[6] = self.close_contact_width
+        contact_now = max(self.clock.now_ns, self.stage_start_ns + int(round(stage.seconds * 1e9)))
         history = []
         for i in range(8):
             stamp = int(contact_now - 220_000_000 + i * 220_000_000 / 7)
@@ -310,6 +397,7 @@ class Simulation:
         history[-1] = (int(contact_now), q.copy(), .55)
         samples = [(stamp, value) for stamp, value, _ in history[-3:]]
         self.clock.now_ns = contact_now
+        self.action_end_ns = contact_now
         health = {key: contact_now - 100_000 for key in pick_cycle.DIAGNOSTICS}
         self.session.tick(self.ticket, contact_now, samples, history, locked=True, exclusive=True,
                           health=health)
@@ -331,6 +419,8 @@ class Simulation:
             self.complete_close(handle)
         else:
             self.succeed_current(handle)
+        self.timeline.append({'name': name, 'start_ns': int(self.stage_start_ns),
+                              'end_ns': int(self.action_end_ns)})
 
     def run_until(self, name):
         while self.session.state != 'complete':
@@ -350,3 +440,27 @@ class Simulation:
 
     def stop(self, reason='operator_cancel'):
         self.session.stop(reason)
+
+    def hold_stopped(self, rounds=4):
+        """Late feedback/results after a stop must not produce another send."""
+        initial = (self.session.state, self.session.reason, self.session.index, self.sends)
+        if self.session.state != 'stopped':
+            raise RuntimeError('session is not stopped')
+        result_future = getattr(self.session, 'result', None)
+        if isinstance(result_future, Future) and not result_future.done():
+            result_future.set_result(SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED,
+                                                     result=SimpleNamespace(error_code=0)))
+        pending = getattr(self.session, 'pending', None)
+        if isinstance(pending, Future) and not pending.done():
+            pending.set_result(MockHandle())
+        q = self._start_q(self.session.steps[min(self.session.index, len(self.session.steps) - 1)])
+        for _ in range(rounds):
+            self.clock.now_ns += 1_000_000
+            samples, history = self._samples(q, .55, self.clock.now_ns)
+            health = {key: self.clock.now_ns - 100_000 for key in pick_cycle.DIAGNOSTICS}
+            self.session.tick(self.ticket, self.clock.now_ns, samples, history, locked=True,
+                              exclusive=True, health=health)
+            current = (self.session.state, self.session.reason, self.session.index, self.sends)
+            if current != initial:
+                raise RuntimeError(f'stopped session changed: {current}')
+        return {'reason': self.session.reason, 'index': self.session.index, 'sends': self.sends}

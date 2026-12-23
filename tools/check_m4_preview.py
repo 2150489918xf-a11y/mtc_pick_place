@@ -141,6 +141,9 @@ def switch_and_late(executable, first_plan, second_plan, case):
                     and node.tree['task'] == 'pick_show', 10, process, log_path):
             raise RuntimeError('preview did not switch to the second plan')
         check_tree(node, second)
+        if not wait(node, lambda: ('path', 107) in node.markers and ('path', 108) not in node.markers,
+                    10, process, log_path):
+            raise RuntimeError('old plan markers were not cleared on plan switch')
         baseline = node.joint_messages
         send(node, {'action': 'play_all', 'plan_id': old_id})
         wait(node, lambda: False, 0.3, process, log_path)

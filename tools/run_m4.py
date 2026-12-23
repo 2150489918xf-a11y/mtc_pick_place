@@ -18,7 +18,7 @@ from check_m0 import ROOT, check
 from direct_pose import to_generic as direct_to_generic
 from m1_fixture import request as m1_request
 from m4_common import TIMING, check_timing, model, timed
-from platform_planner import run
+from platform_planner import retime, run
 
 FIXTURES = ROOT / 'src/mtc_pick_place/tests/fixtures'
 SHOW_TIMING = {'defaults': {'velocity_scale': .4, 'acceleration_scale': .3},
@@ -67,6 +67,34 @@ def main():
     check_timing(alt_result)
     check(alt_result['timing_version'] != direct_result['timing_version'], 'timing versions not distinct')
 
+    retime_timing = deepcopy(TIMING)
+    retime_timing['overrides']['transfer']['acceleration_scale'] = .15
+    retime_request = timed(direct_generic, retime_timing, 'm4_direct_retimed', 'm4')
+    with (case / 'direct_retimed.log').open('w') as log:
+        job, retimed = retime(direct_result, retime_timing, retime_request['ticket'], log, timeout=30)
+    check(job.returncode == 0 and retimed.get('status') == 'planned',
+          f'retime failed: {retimed.get("reason", job.returncode)}')
+    check(retimed['geometry_version'] == direct_result['geometry_version'], 'retime changed geometry digest')
+    check(retimed['timing_version'] != direct_result['timing_version'], 'retime kept timing version')
+    for key in ('stages', 'scene_events', 'joint_names', 'final_attached', 'final_object',
+                'placed', 'destination', 'landing_error_m', 'checked_states', 'legacy'):
+        check(retimed[key] == direct_result[key], f'retime changed geometry field: {key}')
+    for before, after in zip(direct_result['segments'], retimed['segments']):
+        for key in ('name', 'attached', 'path', 'objects', 'hands'):
+            check(before[key] == after[key], f'retime changed segment field: {key}')
+        if before['name'] != 'transfer':
+            for key in ('duration_ns', 'time_from_start_ns', 'velocity_scale', 'acceleration_scale',
+                        'velocity_scale_source', 'acceleration_scale_source'):
+                check(before[key] == after[key], f'retime changed non-target timing: {key}')
+    check(retimed['segments'][5]['duration_ns'] > direct_result['segments'][5]['duration_ns'],
+          'retime did not change transfer duration')
+    check_timing(retimed)
+    (case / 'result_direct_retimed.json').write_text(json.dumps(retimed, indent=1) + '\n', encoding='utf-8')
+    (case / 'preview_direct_retimed.json').write_text(json.dumps(dict(request=retime_request, result=retimed)),
+                                                       encoding='utf-8')
+    print('retime: only transfer timing changed; geometry version', retimed['geometry_version'],
+          'timing version', retimed['timing_version'], flush=True)
+
     untimed_request = direct_generic
     untimed_result = plan('direct_untimed', untimed_request)
     check('timing_version' not in untimed_result and 'total_duration_ns' not in untimed_result,
@@ -105,6 +133,10 @@ def main():
         'direct_alt': {'total_duration_ns': alt_result['total_duration_ns'],
                        'geometry_version': alt_result['geometry_version'],
                        'timing_version': alt_result['timing_version']},
+        'retimed': {'total_duration_ns': retimed['total_duration_ns'],
+                    'geometry_version': retimed['geometry_version'],
+                    'timing_version': retimed['timing_version'],
+                    'transfer_duration_ns': retimed['segments'][5]['duration_ns']},
         'show': {'total_duration_ns': show_result['total_duration_ns'], 'rows': show_rows},
         'via': {'total_duration_ns': via_result['total_duration_ns'], 'rows': via_rows},
         'limits': direct_result['timing_limits'],

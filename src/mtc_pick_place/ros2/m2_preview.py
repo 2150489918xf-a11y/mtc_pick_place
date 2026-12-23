@@ -458,11 +458,18 @@ class Preview(Node):
 
     def load_plan(self, path):
         document, timed = read_plan_file(path)
+        self.clear_markers()
         self._set_document(path, document, timed)
         self.publish_tree()
         self.publish_scene()
         self.publish_current_dynamic()
         self.publish_status('ready')
+
+    def clear_markers(self):
+        marker = Marker()
+        marker.header.frame_id = 'base_link'
+        marker.action = Marker.DELETEALL
+        self.marker_publisher.publish(MarkerArray(markers=[marker]))
 
     def _timed_timeline(self, action, stage=None):
         entries = []

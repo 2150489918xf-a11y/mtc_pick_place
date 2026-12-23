@@ -1,5 +1,6 @@
 """M4.4: drive the locked P5.3.2 state machine with fake time and memory feedback."""
 from copy import deepcopy
+from dataclasses import replace
 from hashlib import sha256
 import json
 import os
@@ -7,13 +8,15 @@ from pathlib import Path
 from types import SimpleNamespace
 import socket
 import sys
+import tempfile
+import yaml
 
 from action_msgs.msg import GoalStatus
 from ament_index_python.packages import get_package_prefix
 
 from check_m0 import check
 from m4_common import model, timed
-from m4_sim import (REFERENCE, STAGES, Simulation, TimedGate, pick_cycle, prepare)
+from m4_sim import (REFERENCE, STAGES, Simulation, TimedGate, pick_cycle, prepare, verify_reference)
 from mtc_common import with_ticket
 from plan_gate import StalePlan
 
@@ -27,7 +30,8 @@ def stopped(sim, action, prefix):
         raise RuntimeError('expected a latched stop: ' + prefix)
     check(sim.session.state == 'stopped' and reason.startswith(prefix),
           f'wrong first failure: expected {prefix}, got {reason}')
-    return {'reason': reason, 'index': sim.session.index, 'sends': sim.sends}
+    held = sim.hold_stopped()
+    return {'reason': reason, 'index': sim.session.index, 'sends': sim.sends, 'sustained_stop': held}
 
 
 def main():
@@ -41,6 +45,16 @@ def main():
     direct_request, direct_result = direct_doc['request'], direct_doc['result']
     alt_result, untimed_result = alt_doc['result'], untimed_doc['result']
     prepared = prepare(direct_doc, files)
+    direct_gate = TimedGate()
+    direct_gate.issue(direct_request)
+    direct_gate.accept(direct_result, expected_timing_version=direct_result['timing_version'],
+                       expected_geometry_version=direct_result['geometry_version'])
+
+    def simulation(plan_id=None):
+        return Simulation(prepared, plan_id=plan_id, gate=direct_gate,
+                          expected_timing_version=direct_result['timing_version'],
+                          expected_geometry_version=direct_result['geometry_version'])
+
     reference_hashes = {path.name: sha256(path.read_bytes()).hexdigest()
                         for path in sorted((REFERENCE / 'yolo_arm_grasp').glob('*.py'))}
     summary = {'reference_commit': 'f9617bee1eb724dcd6adcbedd7411c0e70e66b6c',
@@ -48,11 +62,12 @@ def main():
                'segment_shapes': {name: list(path.shape) for name, path in prepared.source_segments},
                'faults': {}}
 
-    with Simulation(prepared) as sim:
+    with simulation() as sim:
         check(sim.run_normal() == 'complete' and sim.session.state == 'complete', 'normal session incomplete')
         check(sim.session.index == 9 and sim.sends == 9, 'normal session did not execute nine stages')
         check(sim.record['completed'] == list(STAGES), 'completed stage list mismatch')
-        check(sim.session.attached is False and abs(sim.record.get('blocked_close_width_m', 0.0) - .055) < 1e-9,
+        check(sim.session.attached is False and
+              abs(sim.record.get('blocked_close_width_m', 0.0) - sim.close_contact_width) < 1e-9,
               'normal final payload / measured width mismatch')
         settled = {event['stage']: event for event in sim.record['events'] if event.get('state') == 'settled'}
         confirmed = [event['stage'] for event in sim.record['events']
@@ -69,14 +84,31 @@ def main():
                   f'stage timing did not come from the platform: {name}')
         check(confirmed == ['transfer', 'release', 'retreat'],
               f'operator confirmation list mismatch: {confirmed}')
+        close_stage = prepared.stages[STAGES.index('close')]
+        close_target = close_stage.target[6]
+        close_goal = close_stage.goal.trajectory.points[-1].positions[0]
+        check(abs(close_target - close_goal) < 1e-12 and
+              abs(close_target - prepared.result['segments'][STAGES.index('close')]['path'][-1][6]) < 1e-12,
+              'close goal message and state target differ')
+        check(close_target + prepared.settings.gripper_tolerance_m < sim.close_contact_width <
+              close_stage.start[6], 'close contact width is not consistent with the target')
+        check(len(sim.timeline) == len(STAGES) and
+              all(entry['name'] == STAGES[index] and
+                  entry['end_ns'] - entry['start_ns'] ==
+                      prepared.result['segments'][index]['duration_ns']
+                  for index, entry in enumerate(sim.timeline)),
+              'fake clock did not advance by platform segment durations')
         summary['normal'] = {'sends': sim.sends, 'completed': sim.record['completed'],
-                             'confirmed': confirmed, 'blocked_close_width_m': sim.record['blocked_close_width_m']}
+                             'confirmed': confirmed,
+                             'blocked_close_width_m': sim.record['blocked_close_width_m'],
+                             'close_target_m': close_target, 'timeline': sim.timeline}
         print('normal nine-stage simulated execution PASS', flush=True)
 
-    with Simulation(prepared) as sim:
+    with simulation() as sim:
         sim.run_until('transfer')
         sim.start_current()
         handle = sim.accept_current()
+        sim.advance_action_clock()
         handle.result.set_result(SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED,
                                                  result=SimpleNamespace(error_code=0)))
         q = sim._start_q(sim.session.steps[sim.session.index])
@@ -86,17 +118,18 @@ def main():
         summary['faults']['success_without_feedback'] = stopped(sim, lambda: sim.tick(q, .55), 'stage_not_settled')
         print('success without settled feedback rejected', summary['faults']['success_without_feedback'], flush=True)
 
-    with Simulation(prepared) as sim:
+    with simulation() as sim:
         sim.run_until('close')
         sim.start_current()
         handle = sim.accept_current()
+        sim.advance_action_clock()
         handle.result.set_result(SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED,
                                                  result=SimpleNamespace(error_code=0)))
         q = sim._start_q(sim.session.steps[sim.session.index])
         summary['faults']['empty_grasp'] = stopped(sim, lambda: sim.tick(q, .55), 'empty_grasp_close_width_')
         print('empty grasp rejected', summary['faults']['empty_grasp'], flush=True)
 
-    with Simulation(prepared) as sim:
+    with simulation() as sim:
         sim.run_until('transfer')
         sim.start_current()
         sim.accept_current()
@@ -104,21 +137,23 @@ def main():
         summary['faults']['payload_lost'] = stopped(sim, lambda: sim.tick(q, 0.0), 'payload_lost')
         print('payload lost rejected', summary['faults']['payload_lost'], flush=True)
 
-    with Simulation(prepared) as sim:
+    with simulation() as sim:
         sim.run_until('release')
         check(sim.session.phase == 'confirm', 'release was not gated by support confirmation')
         before = sim.sends
         sim.tick(sim._start_q(sim.session.steps[sim.session.index]), .55)
         check(sim.sends == before and sim.session.phase == 'confirm', 'release sent without support confirmation')
         sim.stop('operator_cancel')
+        held = sim.hold_stopped()
         summary['faults']['support_not_confirmed'] = {'reason': 'operator_cancel', 'index': sim.session.index,
-                                                       'sends': sim.sends}
+                                                       'sends': sim.sends, 'sustained_stop': held}
         print('release without support confirmation blocked', flush=True)
 
-    with Simulation(prepared) as sim:
+    with simulation() as sim:
         sim.run_until('release')
         sim.start_current()
         sim.accept_current()
+        sim.advance_action_clock()
         handle = sim.session.handle
         q = sim._target_q('release', sim.session.steps[sim.session.index])
         handle.result.set_result(SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED,
@@ -135,7 +170,7 @@ def main():
         ('feedback_stale', {'stale': True}, 'stale_feedback'),
         ('health_stale', {'health': False}, 'driver_fault'),
     ]:
-        with Simulation(prepared) as sim:
+        with simulation() as sim:
             sim.run_until('transfer')
             sim.start_current()
             sim.accept_current()
@@ -143,7 +178,7 @@ def main():
             summary['faults'][label] = stopped(sim, lambda: sim.tick(q, .55, **kwargs), prefix)
             print(label, 'rejected', summary['faults'][label], flush=True)
 
-    with Simulation(prepared) as sim:
+    with simulation() as sim:
         sim.run_until('transfer')
         sim.start_current()
         sim.accept_current()
@@ -152,7 +187,7 @@ def main():
         summary['faults']['timeout'] = stopped(sim, lambda: sim.tick(q, .55), 'result_timeout')
         print('timeout rejected', summary['faults']['timeout'], flush=True)
 
-    with Simulation(prepared) as sim:
+    with simulation() as sim:
         sim.run_until('transfer')
         sim.start_current()
         handle = sim.accept_current()
@@ -171,13 +206,15 @@ def main():
               'late completion or later stage was accepted after cancel')
         sim.clock.now_ns = int(sim.session.stop_deadline * 1e9) + 1
         check(sim.session.stop_finished(), 'cancel stop timeout did not settle')
+        held = sim.hold_stopped()
         summary['faults']['cancel_late_result'] = {'reason': sim.session.reason, 'index': sim.session.index,
-                                                    'sends': sim.sends}
+                                                    'sends': sim.sends, 'sustained_stop': held}
         print('cancel and late result rejected', summary['faults']['cancel_late_result'], flush=True)
 
     gate = TimedGate()
     gate.issue(direct_request)
-    gate.accept(direct_result, expected_timing_version=direct_result['timing_version'])
+    gate.accept(direct_result, expected_timing_version=direct_result['timing_version'],
+                expected_geometry_version=direct_result['geometry_version'])
     rejects = {}
     for label, bad, expected in [
         ('wrong_ticket', dict(deepcopy(direct_result), ticket=dict(direct_result['ticket'], attempt_id='other')),
@@ -185,16 +222,20 @@ def main():
         ('missing_ticket', {key: value for key, value in direct_result.items() if key != 'ticket'},
          'missing_result_ticket'),
         ('old_timing_version', dict(deepcopy(direct_result), timing_version='old'), 'timing_version_changed'),
+        ('wrong_geometry_version', dict(deepcopy(direct_result), geometry_version='old'),
+         'geometry_version_changed'),
     ]:
         try:
-            gate.accept(bad, expected_timing_version=direct_result['timing_version'])
+            gate.accept(bad, expected_timing_version=direct_result['timing_version'],
+                        expected_geometry_version=direct_result['geometry_version'])
         except StalePlan as error:
             check(str(error) == expected, f'{label}: unexpected reason {error}')
             rejects[label] = str(error)
         else:
             raise RuntimeError(label + ' was accepted')
     try:
-        gate.accept(untimed_result, expected_timing_version=direct_result['timing_version'])
+        gate.accept(untimed_result, expected_timing_version=direct_result['timing_version'],
+                    expected_geometry_version=direct_result['geometry_version'])
     except StalePlan as error:
         check(str(error) == 'missing_timing_version', 'untimed result reason changed')
         rejects['missing_timing'] = str(error)
@@ -202,6 +243,61 @@ def main():
         raise RuntimeError('untimed result was accepted')
     summary['gate_rejects'] = rejects
     print('ticket/time-version/no-time gate rejects PASS', rejects, flush=True)
+
+    def rejected_before_send(bad_result, expected):
+        sim = Simulation(replace(prepared, result=bad_result), gate=direct_gate,
+                         expected_timing_version=direct_result['timing_version'],
+                         expected_geometry_version=direct_result['geometry_version'])
+        try:
+            with sim:
+                raise RuntimeError('invalid plan entered simulation')
+        except StalePlan as error:
+            check(str(error) == expected, f'before-send reason changed: {error}')
+        check(sim.sends == 0, 'invalid plan sent a goal before rejection')
+        return expected
+
+    before_send = {
+        'wrong_ticket': rejected_before_send(
+            dict(deepcopy(direct_result), ticket=dict(direct_result['ticket'], attempt_id='other')),
+            'ticket_changed'),
+        'missing_ticket': rejected_before_send(
+            {key: value for key, value in direct_result.items() if key != 'ticket'},
+            'missing_result_ticket'),
+        'old_timing_version': rejected_before_send(
+            dict(deepcopy(direct_result), timing_version='old'), 'timing_version_changed'),
+        'wrong_geometry_version': rejected_before_send(
+            dict(deepcopy(direct_result), geometry_version='old'), 'geometry_version_changed'),
+        'missing_timing': rejected_before_send(untimed_result, 'missing_timing_version'),
+    }
+    summary['rejected_before_send'] = before_send
+    print('invalid plans rejected before sending (0 goals) PASS', before_send, flush=True)
+
+    tampered_request = deepcopy(direct_request)
+    tampered_request['request_id'] = 'forged-without-ticket'
+    digest_gate = TimedGate()
+    try:
+        digest_gate.issue(tampered_request)
+    except StalePlan as error:
+        check(str(error) == 'scene_digest_mismatch', f'scene digest reason changed: {error}')
+        rejects['scene_digest_mismatch'] = str(error)
+    else:
+        raise RuntimeError('request with stale scene digest was accepted')
+    print('request scene digest mismatch rejected', flush=True)
+
+    lock_document = yaml.safe_load((Path(__file__).resolve().parents[1] / 'dependencies/platform.lock.yaml')
+                                   .read_text(encoding='utf-8'))
+    lock_document['simulation_reference']['files_sha256']['placement_cycle.py'] = 'wrong'
+    bad_lock = case / 'wrong_reference_lock.yaml'
+    bad_lock.write_text(yaml.safe_dump(lock_document), encoding='utf-8')
+    try:
+        verify_reference(bad_lock)
+    except RuntimeError as error:
+        check(str(error) == 'reference_digest_mismatch:placement_cycle.py',
+              f'reference digest reason changed: {error}')
+        summary['lock_rejection'] = str(error)
+    else:
+        raise RuntimeError('changed reference snapshot digest was accepted')
+    print('reference snapshot digest mismatch rejected', flush=True)
 
     base = deepcopy(direct_request)
     base.pop('ticket')
@@ -211,14 +307,16 @@ def main():
     gate.revoke('cancelled')
     gate.issue(retry_request)
     try:
-        gate.accept(direct_result, expected_timing_version=direct_result['timing_version'])
+        gate.accept(direct_result, expected_timing_version=direct_result['timing_version'],
+                    expected_geometry_version=direct_result['geometry_version'])
     except StalePlan as error:
         rejects['old_ticket_after_cancel'] = str(error)
     else:
         raise RuntimeError('old ticket was accepted after cancel/retry')
     retry_result = deepcopy(direct_result)
     retry_result['ticket'] = retry_request['ticket']
-    gate.accept(retry_result, expected_timing_version=direct_result['timing_version'])
+    gate.accept(retry_result, expected_timing_version=direct_result['timing_version'],
+                expected_geometry_version=direct_result['geometry_version'])
     retry_doc = {'request': retry_request, 'result': retry_result}
     with Simulation(prepare(retry_doc, files), plan_id='retry') as sim:
         sim.start_current()

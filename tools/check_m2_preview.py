@@ -14,7 +14,7 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import JointState
 from std_msgs.msg import String
-from visualization_msgs.msg import MarkerArray
+from visualization_msgs.msg import Marker, MarkerArray
 
 
 def wait(node, predicate, timeout, process, log_path):
@@ -54,6 +54,10 @@ class Collector(Node):
 
     def on_markers(self, message):
         for marker in message.markers:
+            if marker.action == Marker.DELETEALL:
+                self.markers.clear()
+                self.target_poses.clear()
+                continue
             self.markers[(marker.ns, marker.id)] = marker
             if marker.ns == 'target' and marker.id == 30:
                 pose = marker.pose
