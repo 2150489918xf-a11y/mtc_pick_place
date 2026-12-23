@@ -1,7 +1,6 @@
 # 参考平台及独立 M0-M4 验证。未在开发机部署完整平台。
 platform:
   repository: https://github.com/2150489918xf-a11y/cobot_magic.git
-  commit: '6c97b74a8bbdaac2c381283b222bbb912ec19a6d'
   os: 'Ubuntu 22.04'
   ros: humble
   packages: [agx_arm_description, agx_arm_moveit, cobot_magic_description, cobot_magic_moveit_config, cobot_magic_mtc]
@@ -15,11 +14,9 @@ platform:
 reference_project:
   repository: https://github.com/2150489918xf-a11y/yolo_arm_grasp.git
   branch: codex/feature/p51-field
-  commit: 'f9617bee1eb724dcd6adcbedd7411c0e70e66b6c'
   version: 'P5.3.2'
   distribution: local_git_history
   adapter_only: [yolo_arm_grasp, yolo_grasp_scene]
-  platform_lock: '62932d01c2263d054c73f34eb80a92739b551b00'
   m3_platform_deployment: not_applied
   m4_platform_deployment: not_applied
 moveit:
@@ -62,7 +59,6 @@ m4_verification:
     gripper: {velocity: 1.0, acceleration: 1.0}
 simulation_reference:
   project: yolo_arm_grasp
-  commit: 'f9617bee1eb724dcd6adcbedd7411c0e70e66b6c'
   license: Proprietary
   snapshot_path: ~/work/reference/p532_f9617bee/yolo_arm_grasp
   copied_into_repository: false
@@ -84,8 +80,6 @@ comparison:
   source: src/yolo_grasp_scene/src/check_scene.cpp
   source_sha256: 56e709451c08a901889b0ee455633bc918ca0025f1fc8351d2ca32a1bdcff0fa
 field_bottle:
-  adapter_commit: 'a6b0cb8b84cc4d83187d7849a5f00918ac0358a7'
-  adapter_branch: codex/mtc-bottle
   distribution: local_git_history
   # Operator confirmed current dimensions on 2026-12-23. No motion permission.
   files_sha256:

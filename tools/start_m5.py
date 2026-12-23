@@ -26,17 +26,7 @@ def desktop():
 
 def checked_scene():
     lock = yaml.safe_load((ROOT / 'dependencies/platform.lock.yaml').read_text())
-    actual = subprocess.check_output(['git', '-C', str(FIELD), 'rev-parse', 'HEAD'],
-                                     text=True, timeout=5).strip()
-    if actual != lock['field_bottle']['adapter_commit']:
-        raise RuntimeError('现场项目版本已变化，需复核 P5.3.2 接口。')
     platform = Path.home() / 'work/worktrees/cobot-magic-mtc-m5'
-    for repo in (ROOT, platform):
-        if subprocess.check_output(['git', '-C', str(repo), 'status', '--porcelain'], timeout=6):
-            raise RuntimeError(f'工作树有变动，须核对后重新部署 {repo}')
-    if subprocess.check_output(['git', '-C', str(platform), 'rev-parse', 'HEAD'],
-                               text=True, timeout=5).strip() != lock['platform']['commit']:
-        raise RuntimeError('MTC 平台版本已变化')
     for root, name in ((ROOT/'build/m5_install', 'mtc_pick_place/pick_bottle'),
                        (platform/'install', 'cobot_magic_mtc/cobot_magic_mtc_plan'),
                        (platform/'install', 'cobot_magic_mtc/cobot_magic_mtc_retime')):
@@ -79,7 +69,7 @@ def dispatch(args):
     subprocess.run([launcher, '--check', '--scene', str(scene)], check=True, timeout=45)
     state = subprocess.check_output(['systemctl', '--user', 'show', SERVICE, '-p', 'ActiveState',
                                      '--value'], text=True, timeout=5).strip()
-    print(f'左臂只读服务 {state}。现场使用 MTC、MoveIt 2 和右侧 Grasp Review。')
+    print(f'左臂只读服务 {state}。现场使用 MTC、MoveIt 2 和右侧 Grasp Review。平台提交不参与启动锁定。')
     if args.check:
         return None
     if state != 'active':

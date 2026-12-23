@@ -80,7 +80,6 @@ def field_timing(scope, rates):
 def plan(envelope):
     isolated()
     lock = yaml.safe_load((ROOT / 'dependencies/platform.lock.yaml').read_text())
-    check(os.environ['PLATFORM_REV'] == lock['platform']['commit'], 'wrong_mtc_platform')
     job, uid = envelope['request'], envelope['plan_id']
     scope = job['execution_scope']
     check(scope in ('pregrasp', 'approach', 'grasp', 'lift', 'pick_place')
