@@ -47,8 +47,8 @@ preview:
   note: The official MTC RViz introspection panel is not installed.
 m4_verification:
   platform_tests: 26
-  evidence_dir: ~/work/results/mtc_pick_place/m4_PE9f7p
-  m3_compat_dir: ~/work/results/mtc_pick_place/m3_compat_XPyOa0
+  evidence_dir: ~/work/results/mtc_pick_place/m4_OrVyzJ
+  m3_compat_dir: ~/work/results/mtc_pick_place/m3_compat_SrVJZ4
   platform_tests_dir: ~/work/worktrees/cobot-magic-mtc-m4
   timing_algorithm: quintic_zero_end_v1
   timing_limits_source: robot_model
