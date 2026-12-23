@@ -13,7 +13,7 @@ import start_m5 as app
 class FieldModes(unittest.TestCase):
     def test_invalid_modes_never_start(self):
         with patch.object(app, 'dispatch') as dispatch, redirect_stderr(io.StringIO()):
-            for args in ([], ['--man'], ['--live', '--manual'], ['--manual', '--review', 'record.json']):
+            for args in (['--man'], ['--live', '--manual'], ['--manual', '--review', 'record.json']):
                 with self.assertRaises(SystemExit):
                     app.main(args)
             dispatch.assert_not_called()
@@ -24,7 +24,20 @@ class FieldModes(unittest.TestCase):
                 app.desktop()
             scene.assert_not_called()
 
-    def test_only_manual_can_request_handover(self):
+    def test_default_requires_desktop_and_explicit_field_handover(self):
+        with patch.object(app, 'desktop', side_effect=RuntimeError('remote')), \
+                patch.object(app, 'checked_scene') as scene, redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                app.main([])
+            scene.assert_not_called()
+        with patch.object(app, 'desktop') as local, patch.object(app, 'checked_scene', return_value=Path('/scene')), \
+                patch.object(app.subprocess, 'run'), patch.object(app.subprocess, 'check_output', return_value='active'), \
+                patch.object(app.os, 'execvp') as launch:
+            app.main([])
+            local.assert_called_once()
+            self.assertEqual(launch.call_args.args[1][1:], ['--manual', '--scene', str(Path('/scene'))])
+
+    def test_live_cannot_request_handover(self):
         scene = Path('/test/scene.yaml')
         with patch.object(app, 'desktop'), patch.object(app, 'checked_scene', return_value=scene), \
                 patch.object(app.subprocess, 'run') as run, \

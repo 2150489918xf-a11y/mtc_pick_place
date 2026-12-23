@@ -11,7 +11,7 @@ import yaml
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIELD = Path.home() / 'work/projects/yolo_arm_grasp_mtc'
+FIELD = Path.home() / 'work/projects/yolo_arm_grasp_mtc_tuning'
 SERVICE = 'cobot-left-state.service'
 
 
@@ -88,15 +88,13 @@ def dispatch(args):
     if args.live:
         print('只规划模式。右侧锁定单瓶，生成 MTC 规划并审阅预抓，回到终端按回车退出。')
         return [launcher, '--preview', '--scene', str(scene)]
-    if not args.manual:
-        raise RuntimeError('未选择模式')
-    print('申请现场手动接管。首次只审阅预抓，接管和每次动作均须现场确认。')
+    print('申请现场手动接管。先确认控制权和现场条件。未锁定时可用左侧 MoveIt 调观察位，停稳后锁定。首次抓取仅到预抓点。')
     return [launcher, '--manual', '--scene', str(scene)]
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(allow_abbrev=False, description='M5 单瓶测试与隔离预览')
-    modes = parser.add_mutually_exclusive_group(required=True)
+    parser = argparse.ArgumentParser(allow_abbrev=False, description='无参数进入现场手动接管向导，需现场确认。仅规划请使用 --live。')
+    modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--check', action='store_true', help='文件核验与服务状态，不连接设备')
     modes.add_argument('--live', action='store_true', help='现场相机、MoveIt 和锁定单瓶，仅规划')
     modes.add_argument('--manual', action='store_true', help='现场 MTC 手动接管，默认预抓')

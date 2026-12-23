@@ -63,6 +63,20 @@ def check_capture(job, first):
           'start_fk_differs_from_capture_tf')
 
 
+def field_timing(scope, rates):
+    count = {'pregrasp': 2, 'approach': 3, 'grasp': 4, 'lift': 5, 'pick_place': 9}[scope]
+    check(isinstance(rates, dict) and set(rates) <= set(STAGES[:count]), 'wrong_speed_scope')
+    overrides = dict(TIMING['overrides']) if scope == 'pick_place' else {}
+    for name, percent in rates.items():
+        check(type(percent) is int and 10 <= percent <= 100, 'invalid_stage_percent')
+        if percent < 100:
+            base = dict(TIMING['defaults'], **overrides.get(name, {}))
+            ratio = percent / 100.
+            overrides[name] = dict(velocity_scale=base['velocity_scale']*ratio,
+                                   acceleration_scale=base['acceleration_scale']*ratio**2)
+    return dict(defaults=TIMING['defaults'], overrides=overrides)
+
+
 def plan(envelope):
     isolated()
     lock = yaml.safe_load((ROOT / 'dependencies/platform.lock.yaml').read_text())
@@ -75,7 +89,7 @@ def plan(envelope):
           and job['source_stamp_ns'] > 0 and job['lock_stamp_ns'] > 0 and uid, 'invalid_bottle_lock')
     pick = scope != 'pick_place'
     req, _ = to_generic(envelope, pick_only=pick)
-    req['timing'] = {'defaults': TIMING['defaults']} if pick else TIMING
+    req['timing'] = field_timing(scope, job.get('stage_percent', {}))
     req = with_ticket(req, uid, digest(job), job['source_stamp_ns'], job['lock_stamp_ns'])
     files = model()
     for key, expected in lock['platform']['model_sha256'].items():
@@ -95,7 +109,7 @@ def plan(envelope):
         verify_result(req, result, urdf_bounds(files['urdf']))
         view = result['legacy']
     view.update(transfer='MTC', seconds=time.monotonic()-start, mtc_ticket=req['ticket'],
-                mtc_template=req['template'], geometry_version=result['geometry_version'],
+                mtc_template=req['template'], mtc_timing=req['timing'], geometry_version=result['geometry_version'],
                 timing_version=result['timing_version'], project_rev=os.environ['PROJECT_REV'])
     return view
 

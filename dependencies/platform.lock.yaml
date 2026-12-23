@@ -84,7 +84,7 @@ comparison:
   source: src/yolo_grasp_scene/src/check_scene.cpp
   source_sha256: 56e709451c08a901889b0ee455633bc918ca0025f1fc8351d2ca32a1bdcff0fa
 field_bottle:
-  adapter_commit: 'da6609e7be64229175e9331ab5da40f4782c1484'
+  adapter_commit: 'a6b0cb8b84cc4d83187d7849a5f00918ac0358a7'
   adapter_branch: codex/mtc-bottle
   distribution: local_git_history
   # Operator confirmed current dimensions on 2026-12-23. No motion permission.
