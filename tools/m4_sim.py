@@ -360,6 +360,7 @@ class Simulation:
         self.session.tick(self.ticket, now, samples, history, locked=locked, exclusive=exclusive,
                           health=stamps)
         if self.session.state == 'stopped':
+            self._revoke_current()
             raise RuntimeError(self.session.reason)
 
     def _start_force(self, name):
@@ -516,21 +517,28 @@ class Simulation:
 
     def stop(self, reason='operator_cancel'):
         self.session.stop(reason)
-        if self.gate.current() == self.prepared.request.get('ticket'):
-            self.gate.revoke(reason)
+        self._revoke_current()
+
+    def _revoke_current(self):
+        if self.session.state == 'stopped' and self.gate.current() == self.prepared.request.get('ticket'):
+            self.gate.revoke(self.session.reason)
 
     def hold_stopped(self, rounds=4):
         """Late feedback/results after a stop must not produce another send."""
         initial = (self.session.state, self.session.reason, self.session.index, self.sends)
         if self.session.state != 'stopped':
             raise RuntimeError('session is not stopped')
+        # GraspSession transfers pending to a callback and clears its own
+        # reference on stop. Resolve the original future held by the client.
+        for client in self.clients.values():
+            if client.pending is not None and not client.pending.done():
+                late_handle = client.accept()
+                if late_handle.cancel is None or self.session.result is not late_handle.result:
+                    raise RuntimeError('late accepted goal was not cancelled')
         result_future = getattr(self.session, 'result', None)
         if isinstance(result_future, Future) and not result_future.done():
             result_future.set_result(SimpleNamespace(status=GoalStatus.STATUS_SUCCEEDED,
                                                      result=SimpleNamespace(error_code=0)))
-        pending = getattr(self.session, 'pending', None)
-        if isinstance(pending, Future) and not pending.done():
-            pending.set_result(MockHandle())
         q = self._start_q(self.session.steps[min(self.session.index, len(self.session.steps) - 1)])
         for _ in range(rounds):
             self.clock.now_ns += 1_000_000

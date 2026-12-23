@@ -32,6 +32,7 @@ def stopped(sim, action, prefix):
     check(sim.session.state == 'stopped' and reason.startswith(prefix),
           f'wrong first failure: expected {prefix}, got {reason}')
     held = sim.hold_stopped()
+    check(sim.gate.current() is None, 'stopped session retained its ticket')
     return {'reason': reason, 'index': sim.session.index, 'sends': sim.sends, 'sustained_stop': held}
 
 
@@ -320,7 +321,24 @@ def main():
         stage.goal.trajectory.points[-1].time_from_start.sec += 1
         summary['faults']['changed_goal'] = stopped(sim, sim.start_current, 'prepared_stage_changed')
         check(sim.sends == 0, 'modified goal sent')
-    print('revocation and prepared goal mutation checks PASS', flush=True)
+    with simulation() as sim:
+        sim.start_current()
+        sim.gate.revoke('cancelled')
+        stage = sim.session.steps[0]
+        summary['faults']['late_accept'] = stopped(sim, lambda: sim.tick(stage.start, 0.), 'cancelled')
+        check(sim.clients[stage.side].handle.cancel is not None and sim.session.stop_finished(),
+              'late acceptance did not cancel and settle after a terminal result')
+
+    # Check the first failed stage and the exact number of sends, including
+    # stops before dispatch and before release confirmation.
+    expected = {
+        'empty_grasp': (3, 4), 'support_not_confirmed': (7, 7), 'contact_after_release': (7, 8),
+        'revoke_after_0': (0, 0), 'revoke_after_1': (1, 1), 'changed_goal': (0, 0), 'late_accept': (0, 1),
+    }
+    for label, fault in summary['faults'].items():
+        check((fault['index'], fault['sends']) == expected.get(label, (5, 6)),
+              f'wrong stop stage or extra send: {label}')
+    print('revocation, late acceptance and prepared goal mutation checks PASS', flush=True)
 
     tampered_request = deepcopy(direct_request)
     tampered_request['request_id'] = 'forged-without-ticket'
