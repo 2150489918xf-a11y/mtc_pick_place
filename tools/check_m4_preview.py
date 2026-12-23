@@ -59,6 +59,8 @@ def timed_full(executable, plan_path, case):
             raise RuntimeError('timeout waiting for timed preview tree')
         tree = check_tree(node, result)
         plan_id = tree['plan_id']
+        if abs(tree['playback_speed'] - speed) > 1e-6:
+            raise RuntimeError('launch playback speed lost')
         required = {('scene', 1), ('target', 30), ('destination', 20), ('destination', 21)}
         for i in range(len(result['segments'])):
             required.update({('path', 100 + i), ('stage_label', 200 + i), ('leader', 400 + i)})
@@ -86,6 +88,8 @@ def timed_full(executable, plan_path, case):
         send(node, {'action': 'set_speed', 'speed': 1.0, 'plan_id': plan_id})
         if not wait(node, lambda: node.status.get('state') == 'ready', 3, process, log_path):
             raise RuntimeError('preview speed command was not acknowledged')
+        if not wait(node, lambda: node.tree.get('playback_speed') == 1., 3, process, log_path):
+            raise RuntimeError('display speed did not update')
         if (node.tree['total_duration_ns'] != original['total_duration_ns']
                 or [(c['name'], c['duration_ns']) for g in node.tree['stages'] for c in g['children']]
                 != [(c['name'], c['duration_ns']) for g in original['stages'] for c in g['children']]):

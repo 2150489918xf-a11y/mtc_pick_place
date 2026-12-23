@@ -1,22 +1,13 @@
 """Compare MTC geometry with the locked P5.3.2 executor in isolation."""
 from copy import deepcopy
 from dataclasses import replace
-import os
-import socket
 
 import numpy as np
 
 from check_m0 import check
+from m5_isolation import isolated
 from m4_sim import TimedGate, STAGES, prepare
 from yolo_arm_grasp.grasp_execution import execution_stages, measured_release
-
-
-def isolated():
-    for kind in ('net', 'ipc'):
-        host = os.environ.get('HOST_' + kind.upper())
-        check(host and host != os.readlink('/proc/self/ns/' + kind), 'private namespace required')
-    check(socket.if_nameindex() == [(1, 'lo')] and os.getenv('ROS_DOMAIN_ID') == '96'
-          and os.getenv('ROS_LOCALHOST_ONLY') == '1', 'use bash tools/check_m5.bash')
 
 
 def stamp(point):

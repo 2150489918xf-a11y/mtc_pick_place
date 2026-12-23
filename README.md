@@ -2,7 +2,7 @@
 
 让 Cobot Magic 平台上的不同课题都能用 MoveIt Task Constructor（MTC）规划抓取、搬运和放置。第一位使用者是现有的 YOLO 静态抓放项目，第二个验收用例由外部程序直接提供物体位姿和抓姿，不加载任何视觉包。
 
-**M0、M1、M2、M3 和 M4/M4.6 平台可选包接入已验证。** 公共实现位于平台可选包 `cobot_magic_mtc`，当前锁定平台提交 `6c97b74`。M1/M2 的规划现在调用平台的 `cobot_magic_mtc_plan`，项目内不再保留第二份通用规划库。现有 P5.3.2 独立保留并仍锁定平台 `62932d0`，尚未升级到新平台包。M5 已在工控机独立部署规划对照和隔离 Action 联调，未开放设备控制。
+**M0、M1、M2、M3 和 M4/M4.6 平台可选包接入已验证。** 公共实现位于平台可选包 `cobot_magic_mtc`，当前锁定平台提交 `6c97b74`。M1/M2 的规划现在调用平台的 `cobot_magic_mtc_plan`，项目内不再保留第二份通用规划库。现有 P5.3.2 独立保留并仍锁定平台 `62932d0`，尚未升级到新平台包。M5 已部署独立的 MTC 单瓶现场入口。工控机本地图形终端在本项目目录运行 `python3 tools/start_m5.py --live`，只规划。右侧锁定单瓶后点击“生成 MTC 规划”。现场确认执行尚待实物验收。
 
 工控机可在 `~/work/projects/mtc_pick_place` 运行 `bash tools/check_m5.bash --industrial-pc`。只审阅一份保存的 P5.3.2 九段快照时，追加 `--snapshot 文件路径`。详见 [M5 对照与隔离部署](docs/development/05_M5对照与隔离部署.md)。
 

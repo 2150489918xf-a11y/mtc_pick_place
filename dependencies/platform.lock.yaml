@@ -83,3 +83,11 @@ simulation_reference:
 comparison:
   source: src/yolo_grasp_scene/src/check_scene.cpp
   source_sha256: 56e709451c08a901889b0ee455633bc918ca0025f1fc8351d2ca32a1bdcff0fa
+field_bottle:
+  adapter_commit: 'da6609e7be64229175e9331ab5da40f4782c1484'
+  adapter_branch: codex/mtc-bottle
+  distribution: local_git_history
+  # Operator confirmed current dimensions on 2026-12-23. No motion permission.
+  files_sha256:
+    planning_scene.yaml: 551a547fd1d377c46f461ed7721a15bd9549f310724d742a6b865efad0e71e3b
+    target_cloud.yaml: db56123aa2e8442bdd93da0ec277aae779d96ddc4f161e5706f7cde53b0fd217

@@ -47,13 +47,15 @@ def _box(item, name):
     return {'id': str(item['id']), 'size': size, 'pose': rigid(item['pose'], name + '_pose')}
 
 
-def to_generic(document):
+def to_generic(document, *, pick_only=False):
     """Return (canonical_request, metadata). The ticket carries staleness keys."""
     request = deepcopy(snapshot_request(document))
     meta = snapshot_meta(document)
-    if request.get('task', 'pick_place') != 'pick_place':
+    if pick_only and ('placement' in request or 'task' in request):
+        raise ValueError('unexpected_placement')
+    if not pick_only and request.get('task', 'pick_place') != 'pick_place':
         raise ValueError('not_a_pick_place_snapshot')
-    for key in ('start', 'goals', 'boxes', 'target', 'preopen', 'placement', 'tcp'):
+    for key in ('start', 'goals', 'boxes', 'target', 'preopen', 'tcp'):
         if key not in request:
             raise ValueError('missing_legacy_' + key)
     start = [float(v) for v in request['start']]
@@ -87,10 +89,13 @@ def to_generic(document):
         'grasp': rigid(goals[1], 'grasp_pose'),
         'lift': rigid(goals[2], 'lift_pose'),
     }
-    placement = request['placement']
-    generic_placement = {'object': rigid(placement['object'], 'placement_object')}
-    if 'hand' in placement:
-        generic_placement['hand'] = rigid(placement['hand'], 'placement_hand')
+    if not pick_only:
+        if 'placement' not in request:
+            raise ValueError('missing_legacy_placement')
+        placement = request['placement']
+        generic_placement = {'object': rigid(placement['object'], 'placement_object')}
+        if 'hand' in placement:
+            generic_placement['hand'] = rigid(placement['hand'], 'placement_hand')
 
     boxes = request['boxes']
     tables = [item for item in boxes if item.get('id') == 'table']
@@ -110,18 +115,19 @@ def to_generic(document):
 
     generic = {
         'schema': 'cobot_magic_mtc/1',
-        'template': 'pick_place',
+        'template': 'pick_bottle' if pick_only else 'pick_place',
         'request_id': meta['plan_id'],
         'start': start,
         'preopen': float(request['preopen']),
         'grasp_width': width,
         'target': generic_target,
         'goals': generic_goals,
-        'placement': generic_placement,
         'scene': {'support': support, 'obstacles': obstacles, 'wrist': wrist},
         'tcp': rigid(request['tcp'], 'tcp'),
         'motion': dict(MOTION),
     }
+    if not pick_only:
+        generic['placement'] = generic_placement
     generic = with_ticket(
         generic, meta['plan_id'], revision=str(request.get('revision', '')),
         source_stamp_ns=int(request.get('source_stamp_ns', 0)),

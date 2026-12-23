@@ -11,6 +11,9 @@ fi
 if [[ $# == 2 && ( $1 == --snapshot || $1 == --preview ) && -f "$2" ]]; then
   MODE="$1"
   INPUT="$(realpath "$2")"
+elif [[ $# == 1 && $1 == --locked-bottle ]]; then
+  MODE="$1"
+  exec 3<&0
 elif [[ $# != 0 ]]; then
   echo "usage: bash tools/check_m5.bash [--industrial-pc] [--snapshot file | --preview file]" >&2
   exit 2
@@ -29,6 +32,8 @@ else
   export E="$HOME/work/environments/mtc_m5"
   export PLATFORM="$HOME/work/worktrees/cobot-magic-mtc-m5"
   export MODEL="$HOME/work/cobot_magic_ws/install"
+fi
+if [[ $pc == yes && "$MODE" != --locked-bottle ]]; then
   field="$HOME/work/projects/yolo_arm_grasp_p51"
   "$field/tools/start_p51" --check
   export P532_REFERENCE="$field/src/yolo_arm_grasp"
@@ -36,7 +41,9 @@ else
   export SOLVER_SOURCE="$field/src/yolo_grasp_scene/src/check_scene.cpp"
   export FIELD_REV="$(git -C "$field" rev-parse HEAD)"
 fi
-test -x "$SOLVER" && test -f "$SOLVER_SOURCE" || { echo "missing P5.3.2 comparison solver" >&2; exit 1; }
+if [[ "$MODE" != --locked-bottle ]]; then
+  test -x "$SOLVER" && test -f "$SOLVER_SOURCE" || { echo "missing P5.3.2 comparison solver" >&2; exit 1; }
+fi
 export PROJECT_REV="$(git rev-parse HEAD)"
 export PLATFORM_REV="$(git -C "$PLATFORM" rev-parse HEAD)"
 export HOST_NET="$(readlink /proc/self/ns/net)"
@@ -54,10 +61,17 @@ source /opt/ros/humble/setup.bash
 source "$MODEL/local_setup.bash"
 source "$PLATFORM/install/local_setup.bash"
 cd "$ROOT"
-source install/local_setup.bash
+if [[ -f build/m5_install/local_setup.bash ]]; then
+  source build/m5_install/local_setup.bash
+else
+  source install/local_setup.bash
+fi
+if [[ "$MODE" == --locked-bottle ]]; then
+  exec python3 -B tools/plan_bottle.py <&3
+fi
 if [[ "$MODE" == --preview ]]; then
   test -n "$DISPLAY" || { echo "RViz requires a local desktop session" >&2; exit 1; }
-  exec ros2 launch mtc_pick_place m2_preview.launch.py plan_file:="$INPUT" gui:=true
+  exec ros2 launch mtc_pick_place m2_preview.launch.py plan_file:="$INPUT" gui:=true playback_speed:=10.0
 fi
 mkdir -p "$HOME/work/results/mtc_pick_place"
 CASE=$(mktemp -d "$HOME/work/results/mtc_pick_place/m5_XXXXXX")

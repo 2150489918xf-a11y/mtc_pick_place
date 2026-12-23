@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSignalBlocker>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
@@ -34,7 +35,7 @@ class PreviewPanel final : public rviz_common::Panel
   rclcpp::Publisher<Text>::SharedPtr command_publisher;
   QTreeWidget* tree = new QTreeWidget;
   QLabel* state = new QLabel("等待 MTC 预览结果");
-  QLabel* detail = new QLabel("规划结果只用于显示，不包含执行许可");
+  QLabel* detail = new QLabel("离线文件预览 · 无相机或控制器");
   QPushButton* play_all = new QPushButton("播放全部");
   QPushButton* play_stage = new QPushButton("播放所选阶段");
   QPushButton* stop = new QPushButton("停止");
@@ -94,10 +95,27 @@ class PreviewPanel final : public rviz_common::Panel
     for (const auto& child : stage["children"].toArray()) append_stage(item, child.toObject());
   }
 
+  static QString time_summary(const QJsonObject& data)
+  {
+    const auto ns = data["total_duration_ns"].toVariant().toLongLong();
+    const double rate = data["playback_speed"].toDouble(1.);
+    return "计划 " + duration_text(ns) + " · 播放约 " +
+           QString::number(ns / 1.e9 / rate, 'f', 1) + " s";
+  }
+
   void rebuild_tree(const QJsonObject& data)
   {
     tree->clear();
     plan_id = data["plan_id"].toString();
+    const QSignalBlocker blocker(speed_box);
+    speed_box->setEnabled(data["timed"].toBool());
+    const double rate = data["playback_speed"].toDouble(1.);
+    int idx = speed_box->findData(rate);
+    if (idx < 0) {
+      idx = speed_box->count();
+      speed_box->addItem(QString::number(rate, 'g', 4) + "×", rate);
+    }
+    speed_box->setCurrentIndex(idx);
     for (const auto& group : data["stages"].toArray()) {
       const auto stage = group.toObject();
       auto* item = new QTreeWidgetItem(tree);
@@ -117,13 +135,13 @@ class PreviewPanel final : public rviz_common::Panel
     QString text = plan == "planned" ? "规划完成，可预览分段轨迹" : "未找到完整方案";
     if (plan == "planned") {
       if (data["timed"].toBool())
-        text += " · 总时长 " + duration_text(data["total_duration_ns"].toVariant().toLongLong());
+        text += " · " + time_summary(data);
       else
         text += " · 固定周期演示（无时间数据）";
     }
     if (!failed.isEmpty()) text += " · 失败阶段 " + failed;
     state->setText(text);
-    detail->setText(reason.isEmpty() ? "规划结果只用于显示，不包含执行许可" : reason);
+    detail->setText(reason.isEmpty() ? "离线文件预览 · 无相机或控制器" : reason);
     detail->setToolTip(reason);
   }
 
@@ -145,7 +163,7 @@ class PreviewPanel final : public rviz_common::Panel
     } else if (playback == "ready") {
       if (data["plan_status"].toString() == "planned") {
         text = data["timed"].toBool()
-          ? "预览已就绪 · 总时长 " + duration_text(data["total_duration_ns"].toVariant().toLongLong())
+          ? "预览已就绪 · " + time_summary(data)
           : "预览已就绪（固定周期演示）";
       } else {
         text = "预览已就绪";
@@ -186,7 +204,7 @@ public:
     layout->addLayout(file_row);
     auto* speed_row = new QHBoxLayout;
     speed_row->addWidget(new QLabel("预览倍速"));
-    for (double speed : { 0.25, 0.5, 1.0, 2.0, 5.0, 10.0 })
+    for (double speed : { 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0 })
       speed_box->addItem(QString::number(speed, 'g', 4) + "×", speed);
     speed_box->setCurrentIndex(2);
     speed_box->setToolTip("只改变预览时间，不改写原计划的分段时长与总时长");
