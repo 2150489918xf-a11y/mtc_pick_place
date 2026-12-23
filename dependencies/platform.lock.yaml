@@ -46,9 +46,9 @@ preview:
   qtbase5: '5.15.3'
   note: The official MTC RViz introspection panel is not installed.
 m4_verification:
-  platform_tests: 29
-  evidence_dir: ~/work/results/mtc_pick_place/m4_5xdhIH
-  m3_compat_dir: ~/work/results/mtc_pick_place/m3_compat_1CKtWV
+  platform_tests: 28
+  evidence_dir: ~/work/results/mtc_pick_place/m4_n8Y9lZ
+  m3_compat_dir: ~/work/results/mtc_pick_place/m3_compat_6VkqG1
   platform_tests_dir: ~/work/worktrees/cobot-magic-mtc-m4
   timing_algorithm: quintic_zero_end_v1
   timing_limits_source: robot_model
@@ -73,3 +73,6 @@ simulation_reference:
     pick_cycle.py: 70fdf6487dd0195bc216e1d3656ad07ac0843437a8fa7e1c1652f5e121a10f29
     placement_cycle.py: a923243224d0e6d886aa2b01b0c47800b1dcf5d018d2d1870c4de9f690eb08c3
     placement_plan.py: c53a1755d75f27259c01e5ce048ab55b22b19bfbbbf8a4025ddc5786efeafbdd
+comparison:
+  source: src/yolo_grasp_scene/src/check_scene.cpp
+  source_sha256: 56e709451c08a901889b0ee455633bc918ca0025f1fc8351d2ca32a1bdcff0fa
