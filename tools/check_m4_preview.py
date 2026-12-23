@@ -11,7 +11,7 @@ import time
 from ament_index_python.packages import get_package_prefix
 import rclpy
 
-from check_m2_preview import Collector, stop_preview, wait
+from check_m2_preview import Collector, check_idle, stop_preview, wait
 
 
 def start(executable, plan, case, label, speed):
@@ -59,6 +59,14 @@ def timed_full(executable, plan_path, case):
             raise RuntimeError('timeout waiting for timed preview tree')
         tree = check_tree(node, result)
         plan_id = tree['plan_id']
+        required = {('scene', 1), ('target', 30), ('destination', 20), ('destination', 21)}
+        for i in range(len(result['segments'])):
+            required.update({('path', 100 + i), ('stage_label', 200 + i), ('leader', 400 + i)})
+        required.update(('wrist', 40+i) for i in range(len(document['request']['scene'].get('wrist', []))))
+        if not wait(node, lambda: required <= node.frame and node.positions, 4, process, log_path):
+            raise RuntimeError('ready preview lacks complete scene or joint state')
+        if node.positions[-1] != tuple(result['segments'][0]['path'][0]) or node.joint_names != result['joint_names']:
+            raise RuntimeError('wrong initial pose')
         baseline = node.joint_messages
         send(node, {'action': 'play_all', 'plan_id': plan_id})
         if not wait(node, lambda: node.status.get('state') == 'playing'
@@ -89,10 +97,7 @@ def timed_full(executable, plan_path, case):
         send(node, {'action': 'stop', 'plan_id': plan_id})
         if not wait(node, lambda: node.status.get('state') == 'stopped', 5, process, log_path):
             raise RuntimeError('timed stop was not acknowledged')
-        stopped = node.joint_messages
-        wait(node, lambda: False, 0.3, process, log_path)
-        if node.joint_messages > stopped + 2:
-            raise RuntimeError('joint states continued after timed stop')
+        check_idle(node, process, log_path)
         print('timed full/single/stop ok', result['total_duration_ns'], flush=True)
     finally:
         stop_preview(process, log)
@@ -144,11 +149,10 @@ def switch_and_late(executable, first_plan, second_plan, case):
         if not wait(node, lambda: ('path', 107) in node.markers and ('path', 108) not in node.markers,
                     10, process, log_path):
             raise RuntimeError('old plan markers were not cleared on plan switch')
-        baseline = node.joint_messages
         send(node, {'action': 'play_all'})
         send(node, {'action': 'play_all', 'plan_id': old_id})
-        wait(node, lambda: False, 0.3, process, log_path)
-        if node.status.get('state') == 'playing' or node.joint_messages != baseline:
+        check_idle(node, process, log_path, second['segments'][0]['path'][0])
+        if node.status.get('state') != 'ready':
             raise RuntimeError('late command for the old plan was accepted')
         send(node, {'action': 'play_stage', 'stage': 'show', 'plan_id': node.tree['plan_id']})
         if not wait(node, lambda: node.status.get('state') == 'done'

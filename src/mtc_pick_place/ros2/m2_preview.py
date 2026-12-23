@@ -200,6 +200,24 @@ def compose(hand_pose, local_matrix):
     return [hp[0] + r[0], hp[1] + r[1], hp[2] + r[2]], quat_multiply(hq, lq)
 
 
+def label_position(middle, side, occupied):
+    # Project onto the right/up axes of the default m2_preview.rviz orbit.
+    # Offset annotations only, never the underlying trajectory.
+    yaw, pitch = -.9, .62
+    right = (-math.sin(yaw), math.cos(yaw))
+    x = middle.x + side * .145 * right[0]
+    y = middle.y + side * .145 * right[1]
+    z = middle.z + .045
+    u = x * right[0] + y * right[1]
+    v = (y * right[0] - x * right[1]) * math.sin(pitch) + z * math.cos(pitch)
+    while any(abs(u - a) < .145 and abs(v - b) < .033 for a, b in occupied):
+        z += .045
+        v += .045 * math.cos(pitch)
+    occupied.append((u, v))
+    edge = Point(x=x - side * .055 * right[0], y=y - side * .055 * right[1], z=z)
+    return [x, y, z], edge
+
+
 class Preview(Node):
     def __init__(self):
         super().__init__('preview', namespace='mtc_preview')
@@ -229,8 +247,7 @@ class Preview(Node):
         self.timer = self.create_timer(self.period, self.tick)
         self.scene_timer = self.create_timer(1.0, self.refresh)
         self.publish_tree()
-        self.publish_scene()
-        self.publish_current_dynamic()
+        self.refresh()
         self.publish_status('ready')
         self.get_logger().info(
             f"plan {path}: {self.result.get('status')} {self.result.get('failed_stage', '')} "
@@ -246,7 +263,9 @@ class Preview(Node):
                         and isinstance(ticket.get('attempt_id'), str) and ticket['attempt_id'] else str(path))
         self.segments = self.result.get('segments', [])
         self.stage_index = {segment['name']: segment for segment in self.segments}
-        self.joint_names = self.result.get('joint_names', [])
+        # Failed Piper plans have no result joint_names but retain the input state.
+        self.joint_names = self.result.get('joint_names') or [f'joint{i}' for i in range(1, 7)] + ['gripper']
+        self.current_joints = self.segments[0]['path'][0] if self.segments else self.request['start']
         self.queue = []
         self.queue_position = 0
         self.timed_queue = []
@@ -254,8 +273,7 @@ class Preview(Node):
         self.timed_start = 0.0
         self.playing_stage = ''
         self.play_mode = ''
-        self.initial_dynamic = self.dynamic_pose()
-        self.current_dynamic = self.initial_dynamic
+        self.current_dynamic = self.dynamic_pose()
 
     def stamp(self):
         return self.get_clock().now().to_msg()
@@ -286,7 +304,7 @@ class Preview(Node):
             return (float(target['diameter']), float(target['diameter']), float(target['height'])), Marker.CYLINDER
         return tuple(float(v) for v in target['size']), Marker.CUBE
 
-    def publish_scene(self):
+    def scene_markers(self):
         markers = []
         support = self.request['scene']['support']
         position, quaternion = matrix_pose(support['pose'])
@@ -298,16 +316,17 @@ class Preview(Node):
                                        tuple(float(v) for v in box['size']), (1.0, 0.24, 0.22), 0.55))
         target = self.request['target']
         scale, kind = self.target_scale()
+        top = float(scale[2]) / 2.0 + 0.035
         if 'placement' in self.request:
             position, quaternion = matrix_pose(self.request['placement']['object'])
             markers.append(self.marker('destination', 20, kind, position, quaternion, scale,
                                        (0.15, 0.85, 1.0), 0.35))
-            top = float(scale[2]) / 2.0 + 0.035
             markers.append(self.marker('destination', 21, Marker.TEXT_VIEW_FACING,
                                        [position[0], position[1], position[2] + top],
                                        [0.0, 0.0, 0.0, 1.0], (0.02, 0.02, 0.02), (0.15, 0.85, 1.0), 1.0,
                                        text='B'))
         if self.result.get('status') == 'planned':
+            labels = []
             for index, segment in enumerate(self.segments):
                 hands = segment.get('hands') or []
                 points = []
@@ -329,10 +348,14 @@ class Preview(Node):
                                            (0.004, 0.004, 0.004), color, 0.75, points=polyline))
                 if polyline:
                     middle = polyline[len(polyline) // 2]
+                    side = 1 if index < len(self.segments) / 2 else -1
+                    position, edge = label_position(middle, side, labels)
+                    markers.append(self.marker('leader', 400 + index, Marker.LINE_LIST,
+                                               [0., 0., 0.], [0., 0., 0., 1.], (.0015, .0015, .0015),
+                                               color, .8, points=[middle, edge]))
                     markers.append(self.marker('stage_label', 200 + index, Marker.TEXT_VIEW_FACING,
-                                               [middle.x, middle.y, middle.z + 0.025],
-                                               [0.0, 0.0, 0.0, 1.0], (0.018, 0.018, 0.018),
-                                               color, 0.95, text=segment['name']))
+                                               position, [0., 0., 0., 1.], (.02, .02, .02),
+                                               color, 1., text=segment['name']))
         elif self.result.get('status') == 'no_solution':
             position, _ = matrix_pose(target['pose'])
             text = 'FAILED ' + str(self.result.get('failed_stage_business') or self.result.get('failed_stage', ''))
@@ -343,7 +366,7 @@ class Preview(Node):
                                        [position[0], position[1], position[2] + top + 0.02],
                                        [0.0, 0.0, 0.0, 1.0], (0.022, 0.022, 0.022), (1.0, 0.25, 0.25), 1.0,
                                        text=text))
-        self.marker_publisher.publish(MarkerArray(markers=markers))
+        return markers
 
     def dynamic_pose(self):
         if self.segments:
@@ -366,15 +389,20 @@ class Preview(Node):
                                            tuple(float(v) for v in box['size']), (0.85, 0.55, 1.0), 0.55))
         return markers
 
-    def publish_current_dynamic(self):
-        object_pose, hand_pose = self.current_dynamic
-        self.marker_publisher.publish(MarkerArray(markers=self.dynamic_markers(object_pose, hand_pose)))
-
-    def refresh(self):
-        # RViz and the headless check start after this node. Republishing the
-        # static scene and the current payload lets late subscribers join.
-        self.publish_scene()
-        self.publish_current_dynamic()
+    def refresh(self, *, clear=False):
+        # A depth-one RViz subscriber must receive the entire scene in one message.
+        markers = []
+        if clear:
+            reset = Marker()
+            reset.header.frame_id = 'base_link'
+            reset.action = Marker.DELETEALL
+            markers.append(reset)
+        markers.extend(self.scene_markers())
+        markers.extend(self.dynamic_markers(*self.current_dynamic))
+        self.marker_publisher.publish(MarkerArray(markers=markers))
+        # robot_state_publisher and late TF listeners need an idle pose too.
+        # Keep the last displayed sample on stop/done, without advancing time.
+        self.publish_joints()
 
     def stage_tree(self):
         diagnostics = self.result.get('stage_diagnostics', {})
@@ -459,18 +487,10 @@ class Preview(Node):
 
     def load_plan(self, path):
         document, timed = read_plan_file(path)
-        self.clear_markers()
         self._set_document(path, document, timed)
         self.publish_tree()
-        self.publish_scene()
-        self.publish_current_dynamic()
+        self.refresh(clear=True)
         self.publish_status('ready')
-
-    def clear_markers(self):
-        marker = Marker()
-        marker.header.frame_id = 'base_link'
-        marker.action = Marker.DELETEALL
-        self.marker_publisher.publish(MarkerArray(markers=[marker]))
 
     def _timed_timeline(self, action, stage=None):
         entries = []
@@ -597,13 +617,17 @@ class Preview(Node):
         elif self.queue:
             self.step()
 
-    def _publish_sample(self, stage, path, object_pose, hand_pose):
-        self.current_dynamic = (object_pose, hand_pose)
+    def publish_joints(self):
         message = JointState()
         message.header.stamp = self.stamp()
         message.name = list(self.joint_names)
-        message.position = [float(v) for v in path]
+        message.position = [float(v) for v in self.current_joints]
         self.joint_publisher.publish(message)
+
+    def _publish_sample(self, stage, path, object_pose, hand_pose):
+        self.current_joints = path
+        self.current_dynamic = (object_pose, hand_pose)
+        self.publish_joints()
         self.marker_publisher.publish(MarkerArray(markers=self.dynamic_markers(object_pose, hand_pose)))
 
     def step(self):

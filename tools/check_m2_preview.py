@@ -40,6 +40,8 @@ class Collector(Node):
         self.target_poses = []
         self.joint_messages = 0
         self.joint_names = []
+        self.positions = []
+        self.frame = set()
         self.tree_sub = self.create_subscription(String, '/mtc_preview/task_tree', self.on_tree, qos)
         self.status_sub = self.create_subscription(String, '/mtc_preview/status', self.on_status, qos)
         self.marker_sub = self.create_subscription(MarkerArray, '/mtc_preview/markers', self.on_markers, 10)
@@ -53,6 +55,7 @@ class Collector(Node):
         self.status = json.loads(message.data)
 
     def on_markers(self, message):
+        self.frame = {(m.ns, m.id) for m in message.markers if m.action == Marker.ADD}
         for marker in message.markers:
             if marker.action == Marker.DELETEALL:
                 self.markers.clear()
@@ -66,6 +69,7 @@ class Collector(Node):
     def on_joint(self, message):
         self.joint_messages += 1
         self.joint_names = list(message.name)
+        self.positions.append(tuple(message.position))
 
     def send(self, command):
         message = String()
@@ -77,6 +81,16 @@ class Collector(Node):
         for group in self.tree['stages']:
             stages.append((group['name'], group['status'], group.get('children', [])))
         return stages
+
+
+def check_idle(node, process, log_path, expected=None):
+    # Allow queued samples from before stop to drain, then check a full refresh.
+    wait(node, lambda: False, .15, process, log_path)
+    start = len(node.positions)
+    pose = tuple(expected) if expected is not None else node.positions[-1]
+    wait(node, lambda: False, 1.2, process, log_path)
+    if not node.positions[start:] or any(q != pose for q in node.positions[start:]):
+        raise RuntimeError('idle display lost or advanced the current pose')
 
 
 def start_preview(executable, plan, case, label):
@@ -163,10 +177,7 @@ def check_planned(executable, plan, case, custom=False):
         node.send({'action': 'stop'})
         if not wait(node, lambda: node.status.get('state') == 'stopped', 5, process, log_path):
             raise RuntimeError('stop command was not acknowledged')
-        stopped_at = node.joint_messages
-        wait(node, lambda: False, 0.4, process, log_path)
-        if node.joint_messages > stopped_at + 2:
-            raise RuntimeError('joint states continued after stop')
+        check_idle(node, process, log_path)
         print('preview tree, full playback and stop ok, joint messages', node.joint_messages, flush=True)
     finally:
         stop_preview(process, log)
@@ -187,6 +198,7 @@ def check_failure(executable, plan, case):
         if not wait(node, lambda: ('target', 30) in node.markers, 10, process, log_path):
             raise RuntimeError('failure preview has no target marker')
         rclpy.spin_once(node, timeout_sec=0.6)
+        check_idle(node, process, log_path, json.loads(plan.read_text())['request']['start'])
         node.send({'action': 'play_all'})
         if not wait(node, lambda: node.status.get('state') == 'error', 5, process, log_path):
             raise RuntimeError('failure preview accepted playback')

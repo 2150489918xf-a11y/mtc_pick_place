@@ -53,7 +53,7 @@ Visualization Manager:
         Value: /mtc_preview/markers
         Reliability Policy: Reliable
         Durability Policy: Volatile
-        Depth: 1
+        Depth: 10
   Tools:
     - Class: rviz_default_plugins/Interact
     - Class: rviz_default_plugins/MoveCamera
@@ -64,7 +64,7 @@ Visualization Manager:
       Class: rviz_default_plugins/Orbit
       Distance: 1.15
       Pitch: 0.62
-      Yaw: -1.25
+      Yaw: -0.9
       Focal Point:
         X: 0.40
         Y: -0.10
